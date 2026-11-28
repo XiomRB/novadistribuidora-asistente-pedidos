@@ -216,6 +216,8 @@ laboratorio y sus anotaciones (fuera del repositorio) y dos archivos de entorno 
        espera acotada, porque la API exporta en segundo plano). Si una traza no aparece o llega sin
        coste, se detiene: un coste ausente nunca cuenta como 0. También se detiene si lo confirmado en
        la comparación, más una reserva de 2 veces el mayor coste de una solicitud, llega al límite.
+       Cada lectura de MLflow del control admite hasta 10 s; si MLflow sigue sin responder al agotar
+       el plazo de confirmación (30 s), se detiene.
    - Una ejecución cortada queda marcada como incompleta y el análisis la rechaza.
    - Registra los hashes, la imagen, el orden, la salud, los contadores y el motivo de una parada en
      `registro_de_ejecucion.txt` y `estado.json`.

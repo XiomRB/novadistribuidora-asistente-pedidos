@@ -264,7 +264,9 @@ DOCKER_PRUEBAS=1 .venv/bin/python -m pytest -q -m docker tests/docker
     las anteriores deben tener su traza confirmada en MLflow con coste numérico (espera acotada; al cerrar
     cada ejecución también la última). Sin traza o sin coste, se detiene (`TRAZA_NO_CONFIRMADA`,
     `COSTE_NO_DETERMINADO`): un ausente nunca es 0 y no hay máximo garantizado por solicitud. Se detiene
-    si confirmado + 2 x el mayor coste individual llega al límite. Una ejecución cortada lleva `completa: false` y `comparativa.py` la rechaza. Es el
+    si confirmado + 2 x el mayor coste individual llega al límite. Sus lecturas de MLflow usan un timeout
+    HTTP de 10 s; una lectura lenta o fallida se reintenta dentro del plazo de 30 s y nunca cuenta como
+    ausencia ni como 0; si MLflow sigue sin responder, `CONTROL_NO_VERIFICABLE`. Una ejecución cortada lleva `completa: false` y `comparativa.py` la rechaza. Es el
     único módulo de `evaluacion_mlflow/` que usa el evaluador, y solo dentro de `main`.
 - `evaluacion/` (E2c-1): evaluador por HTTP (D33, D91). No es parte de la aplicación: `app/` nunca depende
   de él y él tampoco depende de LLM ni de MLflow (`test_capas.py`). `python -m evaluacion --modo {e3,e6}

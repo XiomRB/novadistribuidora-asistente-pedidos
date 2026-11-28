@@ -24,7 +24,10 @@ Controles (corrección tras el intento fallido; ninguno cambia los reintentos ni
    no informa coste, se detiene (`TRAZA_NO_CONFIRMADA` / `COSTE_NO_DETERMINADO`): un coste ausente
    nunca cuenta como 0 y no hay un máximo garantizado por solicitud. El acumulado (todas las ejecuciones
    de la comparación) más una reserva de 2 x el mayor coste individual no puede llegar al límite (USD 2).
-   Si MLflow no puede leerse, también se detiene (`CONTROL_NO_VERIFICABLE`).
+   Las lecturas del control usan un timeout HTTP de 10 s (`TIMEOUT_LECTURA_MLFLOW_S`; el resto del
+   cliente conserva 2 s). Una lectura lenta o fallida nunca cuenta como traza ausente ni como coste 0:
+   se reintenta dentro del plazo de 30 s y, si MLflow sigue sin responder, se detiene
+   (`CONTROL_NO_VERIFICABLE`).
 4. Una ejecución detenida queda marcada como incompleta (`completa: false`) y el análisis la rechaza.
 
 Salida: `registro_de_ejecucion.txt` (hashes, imagen, orden, salud, contadores y motivo de parada) y
@@ -42,7 +45,8 @@ import subprocess
 import sys
 import time
 import uuid
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
@@ -74,6 +78,7 @@ def ahora() -> str:
 Clave = tuple[str, str, str]  # (conjunto, repetición, caso) de una solicitud, como las etiquetas de su traza
 ESPERA_CONFIRMACION_S = 30.0  # máximo por confirmación; la API exporta cada traza en segundo plano tras responder
 INTERVALO_CONFIRMACION_S = 0.5
+TIMEOUT_LECTURA_MLFLOW_S = 10  # timeout HTTP de cada lectura del control (el cliente usa 2 s en lo demás)
 FACTOR_RESERVA = 2  # reserva para la solicitud siguiente: 2 x el mayor coste individual confirmado
 
 
@@ -115,13 +120,21 @@ class Presupuesto:
         while True:
             if objetivo <= set(hechas) and len(hechas) >= minimo:
                 return None
-            visibles = dict(self.leer(ejecucion_id))
-            for clave, coste in visibles.items():
-                if _numerico(coste):
-                    hechas[clave] = float(coste)
-            if objetivo <= set(hechas) and len(hechas) >= minimo:
-                return None
+            try:
+                visibles: dict[Clave, Any] | None = dict(self.leer(ejecucion_id))
+            except Exception:  # lectura lenta (timeout) o fallida: no dice nada de las trazas ni de su coste
+                visibles = None
+            if visibles is not None:
+                for clave, coste in visibles.items():
+                    if _numerico(coste):
+                        hechas[clave] = float(coste)
+                if objetivo <= set(hechas) and len(hechas) >= minimo:
+                    return None
             if self.reloj() >= limite:
+                if visibles is None:  # MLflow sigue sin responder al agotar el plazo: no se puede verificar
+                    self.incidencia = {"ejecucion_id": ejecucion_id, "lectura": "sin_respuesta", "confirmadas": len(hechas),
+                                       "esperadas": max(len(objetivo), minimo), "espera_s": self.espera_s}
+                    return "CONTROL_NO_VERIFICABLE"
                 sin_traza = len(objetivo - set(visibles)) + max(0, minimo - len(visibles))
                 sin_coste = sum(1 for c in visibles.values() if not _numerico(c))
                 self.incidencia = {"ejecucion_id": ejecucion_id, "sin_traza": sin_traza, "sin_coste": sin_coste,
@@ -156,11 +169,31 @@ class Presupuesto:
         return {"coste_confirmado_usd": round(sum(costes), 8) if costes else None, "trazas_confirmadas": len(costes)}
 
 
-def leer_costes_mlflow(experimento_trazas: str = "lab3-api") -> Callable[[str], dict[Clave, Any]]:
-    """Trazas visibles de una ejecución (por `evaluacion.ejecucion`): {clave: coste_usd o None}. Solo lee."""
+@contextmanager
+def _timeout_http_mlflow(segundos: float) -> Iterator[None]:
+    """El cliente de MLflow lee `MLFLOW_HTTP_REQUEST_TIMEOUT` en cada petición: se fija solo durante la lectura
+    y se restaura después. En este proceso solo el control usa MLflow (el evaluador no depende de él)."""
+    anterior = os.environ.get("MLFLOW_HTTP_REQUEST_TIMEOUT")
+    os.environ["MLFLOW_HTTP_REQUEST_TIMEOUT"] = str(int(segundos))
+    try:
+        yield
+    finally:
+        if anterior is None:
+            os.environ.pop("MLFLOW_HTTP_REQUEST_TIMEOUT", None)
+        else:
+            os.environ["MLFLOW_HTTP_REQUEST_TIMEOUT"] = anterior
+
+
+def leer_costes_mlflow(experimento_trazas: str = "lab3-api", timeout_s: float = TIMEOUT_LECTURA_MLFLOW_S) -> Callable[[str], dict[Clave, Any]]:
+    """Trazas visibles de una ejecución (por `evaluacion.ejecucion`): {clave: coste_usd o None}. Solo lee.
+    Cada lectura usa un timeout HTTP de `timeout_s`; si lo supera, lanza la excepción del cliente."""
     mlflow = _mlflow()
 
     def leer(ejecucion_id: str) -> dict[Clave, Any]:
+        with _timeout_http_mlflow(timeout_s):
+            return _leer(ejecucion_id)
+
+    def _leer(ejecucion_id: str) -> dict[Clave, Any]:
         experimento = mlflow.get_experiment_by_name(experimento_trazas)
         if experimento is None:
             return {}

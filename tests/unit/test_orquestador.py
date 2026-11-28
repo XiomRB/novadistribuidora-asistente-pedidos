@@ -292,3 +292,85 @@ def test_entornos_y_variantes(entornos, tmp_path):
     otro = tmp_path / "C"
     otro.write_text("OPENROUTER_API_KEY=x\nLLM_MODELO=otro\n", encoding="utf-8")
     assert not entornos_equivalentes(entornos["A"], otro)
+
+
+# ====================================================================== lecturas lentas de MLflow (timeout de 10 s)
+
+
+class LecturaLenta:
+    """`leer` que tarda `duracion` s (reloj simulado) y, si supera el timeout de 10 s, falla como el cliente HTTP."""
+
+    def __init__(self, reloj, almacen, duraciones):
+        self.reloj, self.almacen, self.duraciones, self.lecturas = reloj, almacen, list(duraciones), 0
+
+    def __call__(self, eid):
+        self.lecturas += 1
+        duracion = self.duraciones.pop(0) if len(self.duraciones) > 1 else self.duraciones[0]
+        if duracion > 10:
+            self.reloj.dormir(10)
+            raise TimeoutError("lectura de MLflow sin respuesta en 10 s")
+        self.reloj.dormir(duracion)
+        return self.almacen.leer(eid)
+
+
+def test_lectura_de_99_trazas_lenta_dentro_del_timeout_se_confirma():
+    reloj = Reloj()
+    almacen = Almacen(reloj)
+    claves = tuple(("DEV", "0", f"D{i:03d}") for i in range(99))
+    for clave in claves:
+        almacen.registrar("e", clave, 0.001, retraso=0)
+    lenta = LecturaLenta(reloj, almacen, [6.0])  # más de 2 s, menos de 10
+    p = Presupuesto(2.0, lenta, reloj=reloj, dormir=reloj.dormir)
+    assert p("e", claves) is None and lenta.lecturas == 1 and p.estado()["trazas_confirmadas"] == 99
+
+
+def test_lectura_que_supera_10_s_se_reintenta_y_luego_detiene_sin_ausencias_ni_ceros():
+    reloj = Reloj()
+    almacen = Almacen(reloj)
+    almacen.registrar("e", ("DEV", "0", "D000"), 0.001, retraso=0)
+    lenta = LecturaLenta(reloj, almacen, [12.0])
+    p = Presupuesto(2.0, lenta, espera_s=30, reloj=reloj, dormir=reloj.dormir)
+    assert p("e", (("DEV", "0", "D000"),)) == "CONTROL_NO_VERIFICABLE"
+    assert lenta.lecturas >= 3 and 30 <= reloj.t < 45  # reintentos dentro del plazo de 30 s, no una sola lectura
+    assert p.estado()["coste_confirmado_usd"] is None and p.estado()["trazas_confirmadas"] == 0
+    assert p.incidencia["lectura"] == "sin_respuesta"
+
+
+def test_una_lectura_lenta_aislada_no_se_toma_como_ausencia():
+    reloj = Reloj()
+    almacen = Almacen(reloj)
+    almacen.registrar("e", ("DEV", "0", "D000"), 0.002, retraso=0)
+    p = Presupuesto(2.0, LecturaLenta(reloj, almacen, [12.0, 1.0]), reloj=reloj, dormir=reloj.dormir)
+    assert p("e", (("DEV", "0", "D000"),)) is None and p.estado()["coste_confirmado_usd"] == 0.002
+
+
+def test_una_lectura_lenta_no_permite_enviar_solicitudes_sin_verificar(tmp_path, entornos):
+    # Solicitud 1 (sin anteriores): sale. Antes de la 2.ª, MLflow no responde en 10 s en ninguna lectura:
+    # ninguna solicitud más sale y la comparación se detiene.
+    reloj = Reloj()
+    almacen = Almacen(reloj)
+    presupuesto = Presupuesto(2.0, LecturaLenta(reloj, almacen, [12.0]), reloj=reloj, dormir=reloj.dormir)
+    enviadas_sin_confirmar = []
+
+    def comprobar(eid, enviadas):
+        enviadas_sin_confirmar.append(len(set(enviadas) - set(presupuesto.confirmadas.get(eid, {}))))
+
+    evaluar, llamadas = evaluador(almacen, comprobar=comprobar)
+    codigo, estado, _ = correr(tmp_path, entornos, Infra(), evaluar, presupuesto)
+    assert codigo == 4 and llamadas == ["A0"] and estado["motivo"] == "EJECUCION_INTERRUMPIDA:A0:CONTROL_NO_VERIFICABLE"
+    assert estado["ejecuciones"][0]["solicitudes_enviadas"] == 1 and enviadas_sin_confirmar == [0]
+
+
+def test_lecturas_lentas_y_validas_siguen_verificando_cada_solicitud(tmp_path, entornos):
+    reloj = Reloj()
+    almacen = Almacen(reloj)
+    presupuesto = Presupuesto(2.0, LecturaLenta(reloj, almacen, [6.0]), reloj=reloj, dormir=reloj.dormir)
+    sin_confirmar = []
+
+    def comprobar(eid, enviadas):
+        sin_confirmar.append(len(set(enviadas) - set(presupuesto.confirmadas.get(eid, {}))))
+
+    evaluar, _ = evaluador(almacen, comprobar=comprobar)
+    codigo, estado, _ = correr(tmp_path, entornos, Infra(), evaluar, presupuesto)
+    assert codigo == 0 and len(sin_confirmar) == 60 and set(sin_confirmar) == {0}
+    assert estado["acumulado"]["trazas_confirmadas"] == 60
