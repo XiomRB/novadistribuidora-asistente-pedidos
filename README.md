@@ -204,9 +204,18 @@ laboratorio y sus anotaciones (fuera del repositorio) y dos archivos de entorno 
      con el archivo de entorno de la alternativa y espera a que `/health` muestre MLflow disponible.
    - Cada ejecución verifica los hashes de los conjuntos (`evaluacion/registro_comparativa.json`) y usa
      un timeout de 75 s, mayor que el máximo del servidor (2 intentos de 30 s).
-   - Se detiene si el coste informado acumulado llega a USD 2 (`PRESUPUESTO_USD`) o si una ejecución
-     supera el 5 % de errores de infraestructura.
-   - Registra los hashes, la imagen y el orden en `registro_de_ejecucion.txt`.
+   - La carpeta de salida debe ser nueva: cada comparación lleva su propio `comparacion_id` y nunca se
+     reanuda ni se mezcla con un intento anterior.
+   - Se detiene (código 4) sin iniciar la ejecución siguiente:
+     - si `/health` informa `error_al_invocar_modelo` antes de A0 o entre ejecuciones (un `/health`
+       correcto no garantiza el proveedor: nunca llama al modelo);
+     - si en una ejecución las solicitudes inválidas superan el 5 % (todo lo que no sea HTTP 200 con un
+       JSON conforme al contrato, HTTP 503 incluido); la ejecución se corta en ese momento;
+     - si el coste informado acumulado llega a USD 2 (`PRESUPUESTO_USD`), comprobado antes de cada
+       solicitud. Los costes ausentes no cuentan como 0: se informan la suma parcial y la cobertura.
+   - Una ejecución cortada queda marcada como incompleta y el análisis la rechaza.
+   - Registra los hashes, la imagen, el orden, la salud, los contadores y el motivo de una parada en
+     `registro_de_ejecucion.txt` y `estado.json`.
 
 2. **Costes y trazas**, con la pila aún en marcha:
 

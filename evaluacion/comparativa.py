@@ -6,6 +6,9 @@ Salida, fuera del repositorio: `comparativa_privada.json` (resultado por caso) y
 `comparativa_publica.json` + `comparativa.md` (solo agregados, identificadores de casos y códigos).
 
 Comparabilidad (si falla: `ErrorComparacion` con un código fijo, sin escribir nada):
+- solo ejecuciones completas (`completa: true`): una interrumpida nunca cuenta como repetición;
+- todas de la misma comparación (`comparacion_id`) y cada `ejecucion_id` una sola vez, para no mezclar
+  ejecuciones de intentos distintos;
 - mismo SHA de Git, hashes de datos y de conjuntos, timeout, URL, versión del evaluador y casos;
 - exactamente dos alternativas, cada una con las mismas repeticiones 0..N-1 una sola vez;
 - orden intercalado sin solapamiento temporal: referencia 0, candidata 0, referencia 1, …
@@ -45,7 +48,7 @@ ALFA = Fraction(5, 100)
 NIVEL_INTERVALO = 95
 REMUESTREOS = 2000
 SEMILLA = 20261128
-CAMPOS_IGUALES = ("git", "datos", "conjuntos", "timeout", "base_url", "version", "casos_por_conjunto")
+CAMPOS_IGUALES = ("comparacion_id", "git", "datos", "conjuntos", "timeout", "base_url", "version", "casos_por_conjunto")
 
 
 class ErrorComparacion(Exception):
@@ -121,6 +124,12 @@ def _validar(reportes: Sequence[Mapping[str, Any]], referencia: str) -> tuple[li
     metas = [r.get("metadatos", {}) for r in reportes]
     if any(m.get("modo") != "comparacion" or "alternativa" not in m or len(m.get("indices_repeticion", [])) != 1 for m in metas):
         raise ErrorComparacion("MODO_INVALIDO")
+    if any(m.get("completa") is not True or "interrupcion" in m for m in metas):
+        raise ErrorComparacion("EJECUCION_INCOMPLETA")
+    if not metas[0].get("comparacion_id"):
+        raise ErrorComparacion("SIN_COMPARACION_ID")
+    if len({m.get("ejecucion_id") for m in metas}) != len(metas):
+        raise ErrorComparacion("EJECUCIONES_REPETIDAS")
     for campo in CAMPOS_IGUALES:
         if any(m.get(campo) != metas[0].get(campo) for m in metas):
             raise ErrorComparacion(f"DISTINTO_{campo.upper()}")

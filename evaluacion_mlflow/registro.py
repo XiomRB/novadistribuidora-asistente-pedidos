@@ -9,6 +9,10 @@
 - Tokens y coste efectivo se informan por separado; nunca se estima un coste con precios publicados.
   Un coste ausente (`None`, el proveedor no lo informó) nunca se confunde con un coste igual a cero:
   `con_coste` cuenta los costes numéricos y `coste_cero` cuántos de ellos valen exactamente 0.
+- Corrección de los controles (hito 4): `suma_informada_usd` es la suma de los costes numéricos
+  informados aunque falten otros (parcial; `None` si ninguna traza informa coste, nunca 0), separada
+  de la cobertura (`con_coste` frente a `trazas_esperadas`). En una ejecución interrumpida
+  (`completa: false`) las trazas esperadas son las solicitudes enviadas.
 - Hito 4: `indices_repeticion` (modo `comparacion`) indica qué repeticiones lleva la ejecución; la
   latencia del servidor se informa también como p50 y p95 (rango más cercano, como el evaluador).
 """
@@ -40,7 +44,8 @@ class Costes:
     trazas_esperadas: int
     trazas_encontradas: int = 0
     con_coste: int = 0
-    coste_total_usd: float | None = None
+    coste_total_usd: float | None = None  # solo si los costes están completos
+    suma_informada_usd: float | None = None  # suma de los costes informados (parcial si faltan); None si no hay ninguno
     tokens_entrada: int = 0
     tokens_salida: int = 0
     coste_cero: int = 0
@@ -82,6 +87,8 @@ def costes_de_ejecucion(metadatos: Mapping[str, Any], experimento_trazas: str, e
                         buscar: Callable[[str, str], list[Any]] | None = None) -> Costes:
     ejecucion = metadatos["ejecucion_id"]
     total = sum(int(n) for n in metadatos["casos_por_conjunto"].values()) * int(metadatos["repeticiones"])
+    if metadatos.get("completa") is False:  # interrumpida: solo se enviaron estas solicitudes
+        total = int(metadatos["solicitudes_enviadas"])
     if buscar is None:
         mlflow = _mlflow()
         experimento = mlflow.get_experiment_by_name(experimento_trazas)
@@ -119,6 +126,7 @@ def costes_de_ejecucion(metadatos: Mapping[str, Any], experimento_trazas: str, e
         latencia = _atributo(t, "pedido", "latencia_ms")
         if isinstance(latencia, int):
             latencias.append(latencia)
+    costes.suma_informada_usd = round(suma, 8) if costes.con_coste else None
     costes.coste_total_usd = round(suma, 8) if costes.completos else None
     costes.latencia_servidor_media_ms = round(sum(latencias) / len(latencias)) if latencias else None
     if latencias:
@@ -171,7 +179,8 @@ def registrar(resumen_publico: Path, experimento: str = "lab3-evaluaciones", exp
             mlflow.set_tags({"alternativa": metadatos["alternativa"], "repeticion": str(metadatos["indices_repeticion"][0])})
         mlflow.set_tags({"ejecucion_id": metadatos["ejecucion_id"], "modo": metadatos["modo"], "git": metadatos.get("git", ""),
                          "variantes": ",".join(costes.variantes), "modelos": ",".join(costes.modelos),
-                         "costes_completos": str(costes.completos).lower(), "privados": ",".join(metadatos.get("privados", []))})
+                         "costes_completos": str(costes.completos).lower(), "completa": str(metadatos.get("completa", True)).lower(),
+                         "privados": ",".join(metadatos.get("privados", []))})
         mlflow.log_params({"timeout": metadatos.get("timeout"), "repeticiones": metadatos.get("repeticiones"),
                            **{f"conjunto.{c}.sha256_casos": h.get("casos", "") for c, h in metadatos.get("conjuntos", {}).items()}})
         metricas = _metricas_publicas(resumen)

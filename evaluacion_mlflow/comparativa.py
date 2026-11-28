@@ -42,28 +42,36 @@ def agregar(resumenes: Sequence[Mapping[str, Any]], por_ejecucion: Sequence[Cost
         ejecuciones.append({"alternativa": alt, "repeticion": rep, "ejecucion": m["ejecucion_id"], "trazas_esperadas": c.trazas_esperadas,
                             "trazas_encontradas": c.trazas_encontradas, "con_coste": c.con_coste, "coste_cero": c.coste_cero,
                             "con_tokens": c.con_tokens, "costes_completos": c.completos, "coste_total_usd": c.coste_total_usd,
+                            "suma_informada_usd": c.suma_informada_usd, "completa": m.get("completa", True),
                             "tokens_entrada": c.tokens_entrada, "tokens_salida": c.tokens_salida,
                             "latencia_servidor_p50_ms": c.latencia_servidor_p50_ms, "latencia_servidor_p95_ms": c.latencia_servidor_p95_ms,
                             "modelos": c.modelos, "variantes": c.variantes, "versiones": c.versiones})
         if c.versiones and c.versiones != [m.get("git")]:
             incidencias.append(f"VERSION_DISTINTA_DEL_EVALUADOR:{alt}{rep}")
         a = alternativas.setdefault(alt, {"trazas_esperadas": 0, "trazas_encontradas": 0, "con_coste": 0, "coste_cero": 0, "con_tokens": 0,
-                                          "tokens_entrada": 0, "tokens_salida": 0, "_suma": 0.0, "_completos": True, "_latencias": [],
+                                          "tokens_entrada": 0, "tokens_salida": 0, "_suma": None, "_completos": True, "_latencias": [],
                                           "modelos": set(), "variantes": set(), "versiones": set()})
         for campo in ("trazas_esperadas", "trazas_encontradas", "con_coste", "coste_cero", "con_tokens", "tokens_entrada", "tokens_salida"):
             a[campo] += getattr(c, campo)
         a["_completos"] &= c.completos
-        a["_suma"] += c.coste_total_usd or 0.0
+        if c.suma_informada_usd is not None:  # parcial incluido; un coste ausente nunca suma 0
+            a["_suma"] = (a["_suma"] or 0.0) + c.suma_informada_usd
+        if m.get("completa") is False:
+            incidencias.append(f"EJECUCION_INCOMPLETA:{alt}{rep}")
         a["_latencias"] += c.latencias_servidor_ms
         a["modelos"] |= set(c.modelos)
         a["variantes"] |= set(c.variantes)
         a["versiones"] |= set(c.versiones)
     for alt, a in alternativas.items():
         completos, suma, latencias = a.pop("_completos"), a.pop("_suma"), sorted(a.pop("_latencias"))
+        completos = completos and suma is not None
         a["costes_completos"] = completos
         a["coste_total_usd"] = round(suma, 8) if completos else None  # nunca un total parcial
         a["coste_medio_usd"] = round(suma / a["trazas_esperadas"], 8) if completos and a["trazas_esperadas"] else None
-        a["coste_parcial_usd"] = None if completos else round(suma, 8)  # suma de las trazas que sí lo informan
+        # Suma de las trazas que sí lo informan (parcial si faltan otras); None si ninguna lo informa.
+        a["coste_informado_usd"] = None if suma is None else round(suma, 8)
+        a["coste_parcial_usd"] = None if completos else a["coste_informado_usd"]
+        a["cobertura_coste"] = f"{a['con_coste']}/{a['trazas_esperadas']}"
         a["latencia_servidor_p50_ms"] = _percentil(latencias, 50) if latencias else None
         a["latencia_servidor_p95_ms"] = _percentil(latencias, 95) if latencias else None
         a["latencias_servidor_n"] = len(latencias)
@@ -85,7 +93,7 @@ def agregar(resumenes: Sequence[Mapping[str, Any]], por_ejecucion: Sequence[Cost
             incidencias.append("VERSIONES_DISTINTAS")
     else:
         incidencias.append("ALTERNATIVAS_INVALIDAS")
-    comparable = not any(i.startswith(("ETIQUETAS", "MODELOS", "VARIANTES", "VERSION", "ALTERNATIVAS")) for i in incidencias)
+    comparable = not any(i.startswith(("ETIQUETAS", "MODELOS", "VARIANTES", "VERSION", "ALTERNATIVAS", "EJECUCION_INCOMPLETA")) for i in incidencias)
     return {"alternativas": alternativas, "ejecuciones": ejecuciones, "incidencias": incidencias, "comparable": comparable}
 
 

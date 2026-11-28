@@ -28,6 +28,7 @@ from tests.fixtures.historial_e1b2 import ev
 from tests.fixtures.interprete_falso import InterpretePorFuncion
 
 RAIZ = Path(__file__).resolve().parents[2]
+CID = "c" * 32  # comparacion_id de las pruebas del modo comparacion
 
 # Mensaje sintético -> (eventos de referencia, claves de cada producto esperado, en orden)
 MENSAJES = {
@@ -66,16 +67,17 @@ def esperados_de_referencia(app):
     return resultado
 
 
-def preparar(tmp_path, app, roles, privado_rol="validacion_privada", alterar=None):
-    """Escribe un conjunto por rol y el registro; devuelve (registro, entorno, número de casos por rol)."""
+def preparar(tmp_path, app, roles, privado_rol="validacion_privada", alterar=None, copias=1):
+    """Escribe un conjunto por rol y el registro; devuelve (registro, entorno, número de casos por rol).
+    `copias`: repite los mensajes sintéticos (3 casos por copia) para tener conjuntos más grandes."""
     esperados = esperados_de_referencia(app)
     entradas, entorno = [], {}
     for rol in roles:
         casos, anot = [], {}
-        for i, (mensaje, (_, claves)) in enumerate(MENSAJES.items()):
-            cid = f"{rol[:3].upper()}{i}"
+        for copia, (i, (mensaje, (_, claves))) in ((c, par) for c in range(copias) for par in enumerate(MENSAJES.items())):
+            cid = f"{rol[:3].upper()}{i}" + (f"c{copia}" if copia else "")
             esp = copy.deepcopy(esperados[mensaje])
-            if alterar and alterar[0] == rol and alterar[1] == i:
+            if alterar and alterar[0] == rol and alterar[1] == i and not copia:
                 esp["estado"] = "confirmado" if esp["estado"] != "confirmado" else "requiere_revision"
             casos.append({"id": cid, "tipo": "sintetico", "entrada": {"cliente_id": "K04", "fecha_hora": "2026-12-01T10:00", "mensajes": [mensaje]}, "esperado": esp})
             anot[cid] = anotacion_json(claves)
@@ -393,9 +395,10 @@ def test_comparacion_una_repeticion_con_alternativa_y_correlacion(tmp_path, app_
         cliente = ClienteEvaluacion(cliente=httpx.Client(transport=httpx.MockTransport(manejador), base_url="http://x"))
         lineas = []
         codigo = ejecutar("comparacion", registro, "http://x", 5, tmp_path / "salida", {**entorno, "DATA_DIR": str(datos_dir)}, cliente=cliente,
-                          raiz=RAIZ, verificar_arbol=False, salida_texto=lineas.append, alternativa="B", repeticion=2)
+                          raiz=RAIZ, verificar_arbol=False, salida_texto=lineas.append, alternativa="B", repeticion=2, comparacion_id=CID)
     privado, publico = leer(tmp_path / "salida")
     assert codigo == 0 and encabezados == ["2"] * (2 * len(MENSAJES))
+    assert publico["metadatos"]["completa"] is True and publico["metadatos"]["comparacion_id"] == CID and "interrupcion" not in publico["metadatos"]
     assert publico["metadatos"]["alternativa"] == "B" and publico["metadatos"]["indices_repeticion"] == [2] and publico["metadatos"]["repeticiones"] == 1
     assert publico["ponderado"] == {"exactitud": "100.00 %", "correctos": 2 * len(MENSAJES), "casos": 2 * len(MENSAJES)}
     assert publico["metadatos"]["inicio"] <= publico["metadatos"]["fin"] and "veredicto" not in publico
@@ -404,14 +407,116 @@ def test_comparacion_una_repeticion_con_alternativa_y_correlacion(tmp_path, app_
     assert (tmp_path / "salida").iterdir().__next__().name.split("_")[2] == "B2"
 
 
-@pytest.mark.parametrize(("modo", "alternativa", "repeticion"), [
-    ("comparacion", None, 0), ("comparacion", "A", None), ("comparacion", "A B", 0), ("comparacion", "A", -1), ("comparacion", "A", True),
-    ("comparacion", "A" * 17, 0), ("e3", "A", 0), ("e3", None, 1),
+@pytest.mark.parametrize(("modo", "alternativa", "repeticion", "cid"), [
+    ("comparacion", None, 0, "c" * 32), ("comparacion", "A", None, "c" * 32), ("comparacion", "A B", 0, "c" * 32), ("comparacion", "A", -1, "c" * 32),
+    ("comparacion", "A", True, "c" * 32), ("comparacion", "A" * 17, 0, "c" * 32), ("e3", "A", 0, None), ("e3", None, 1, None),
+    ("comparacion", "A", 0, None), ("comparacion", "A", 0, "C" * 32), ("comparacion", "A", 0, "c" * 31), ("e3", None, None, "c" * 32),
 ])
-def test_comparacion_argumentos_invalidos_sin_peticiones(tmp_path, app_referencia, datos_dir, modo, alternativa, repeticion):
+def test_comparacion_argumentos_invalidos_sin_peticiones(tmp_path, app_referencia, datos_dir, modo, alternativa, repeticion, cid):
     registro, entorno = preparar(tmp_path, app_referencia, ["desarrollo", "validacion_publica", "ajuste"], privado_rol=None)
     cliente, llamadas = _cliente_contador()
     lineas = []
     codigo = ejecutar(modo, registro, "http://x", 5, tmp_path / "salida", {**entorno, "DATA_DIR": str(datos_dir)}, cliente=cliente, raiz=RAIZ,
-                      verificar_arbol=False, salida_texto=lineas.append, alternativa=alternativa, repeticion=repeticion)
+                      verificar_arbol=False, salida_texto=lineas.append, alternativa=alternativa, repeticion=repeticion, comparacion_id=cid)
     assert (codigo, lineas, llamadas) == (2, ["ARGUMENTOS_INVALIDOS"], []) and not (tmp_path / "salida").exists()
+
+
+# ====================================================================== corrección de los controles (modo comparacion)
+
+
+def _cliente_guion(tc, guion):
+    """Cliente cuyo n-ésimo envío responde `guion(n)` (un httpx.Response) o, si devuelve None, el de la API de referencia."""
+    enviados = []
+
+    def manejador(request):
+        enviados.append(request.headers.get("x-evaluacion-caso"))
+        r = guion(len(enviados))
+        if r is not None:
+            return r
+        ref = tc.post(request.url.path, content=request.content, headers={"content-type": "application/json"})
+        return httpx.Response(ref.status_code, content=ref.content)
+
+    return ClienteEvaluacion(cliente=httpx.Client(transport=httpx.MockTransport(manejador), base_url="http://x")), enviados
+
+
+def correr_comparacion(tmp_path, app, datos_dir, guion, copias=7, control=None):
+    """copias=7: 21 casos por conjunto, 42 solicitudes; el 5 % son 2,1: la 3.ª inválida detiene."""
+    registro, entorno = preparar(tmp_path, app, ["desarrollo", "validacion_publica"], privado_rol=None, copias=copias)
+    lineas = []
+    with TestClient(app, raise_server_exceptions=False) as tc:
+        cliente, enviados = _cliente_guion(tc, guion)
+        codigo = ejecutar("comparacion", registro, "http://x", 5, tmp_path / "salida", {**entorno, "DATA_DIR": str(datos_dir)}, cliente=cliente,
+                          raiz=RAIZ, verificar_arbol=False, salida_texto=lineas.append, alternativa="A", repeticion=0, comparacion_id=CID, control=control)
+    privado, publico = leer(tmp_path / "salida")
+    return codigo, enviados, privado, publico, lineas
+
+
+def test_un_503_cuenta_como_invalida(tmp_path, app_referencia, datos_dir):
+    codigo, enviados, privado, publico, _ = correr_comparacion(tmp_path, app_referencia, datos_dir, lambda n: httpx.Response(503) if n == 4 else None)
+    assert codigo == 0 and len(enviados) == 42 and publico["metadatos"]["completa"] is True  # 1 de 42 no supera el 5 %
+    assert privado["conjuntos"]["sint_desarrollo"]["resumenes"][0]["invalidos"] == {"HTTP_503": 1}
+    assert publico["ponderado"]["correctos"] == 41
+
+
+@pytest.mark.parametrize("respuesta", [
+    lambda: httpx.Response(503), lambda: httpx.Response(500), lambda: httpx.Response(429),
+    lambda: httpx.Response(200, content=b"no es json"), lambda: httpx.Response(200, json={"estado": "confirmado"}),
+], ids=["http_503", "http_500", "http_429", "json_invalido", "contrato"])
+def test_el_umbral_del_5_por_ciento_detiene_la_ejecucion(tmp_path, app_referencia, datos_dir, respuesta):
+    # Inválidas en las solicitudes 2, 5 y 9: con 2 sigue (2/42 <= 5 %); la 3.ª (3/42 > 5 %) detiene en el acto.
+    codigo, enviados, privado, publico, lineas = correr_comparacion(tmp_path, app_referencia, datos_dir,
+                                                                    lambda n: respuesta() if n in (2, 5, 9) else None)
+    m = publico["metadatos"]
+    assert codigo == 4 and len(enviados) == 9 and m["completa"] is False and m["solicitudes_enviadas"] == 9
+    assert m["interrupcion"]["motivo"] == "UMBRAL_INVALIDAS" and m["interrupcion"]["invalidas"] == 3
+    assert m["interrupcion"]["solicitudes_planificadas"] == 42 and m["interrupcion"]["umbral_invalidas_pct"] == 5
+    # Nunca se presenta como una repetición completa: sin ponderado ni resúmenes completos.
+    assert "ponderado" not in publico and all("resumenes" not in b and "resumenes_parciales" in b for b in publico["conjuntos"].values())
+    assert all("casos" not in b for b in privado["conjuntos"].values())
+    assert [len(x) for x in privado["conjuntos"]["sint_desarrollo"]["casos_parciales"]] == [9]
+    assert privado["conjuntos"]["sint_validacion_publica"]["casos_parciales"] == []  # el segundo conjunto ni empieza
+    assert any("INTERRUMPIDA" in linea for linea in lineas)
+    assert (tmp_path / "salida").iterdir().__next__().name.split("_")[2:4] == ["A0", "INTERRUMPIDA"]
+
+
+def test_timeout_y_conexion_cuentan_como_invalidas(tmp_path, app_referencia, datos_dir):
+    def guion(n):
+        if n in (1, 2):
+            raise httpx.ReadTimeout("t")
+        if n == 3:
+            raise httpx.ConnectError("c")
+        return None
+
+    codigo, enviados, _, publico, _ = correr_comparacion(tmp_path, app_referencia, datos_dir, guion)
+    assert codigo == 4 and len(enviados) == 3 and publico["metadatos"]["interrupcion"]["invalidas_por_codigo"] == {"CONEXION": 1, "TIMEOUT": 2}
+
+
+def test_el_control_se_consulta_antes_de_cada_solicitud(tmp_path, app_referencia, datos_dir):
+    consultas = []
+
+    def control(ejecucion_id):
+        consultas.append(ejecucion_id)
+        return "PRESUPUESTO_ALCANZADO" if len(consultas) == 6 else None
+
+    codigo, enviados, _, publico, _ = correr_comparacion(tmp_path, app_referencia, datos_dir, lambda n: None, control=control)
+    m = publico["metadatos"]
+    assert codigo == 4 and len(enviados) == 5 and len(consultas) == 6  # la 6.ª solicitud no se envía
+    assert set(consultas) == {m["ejecucion_id"]} and m["interrupcion"]["motivo"] == "PRESUPUESTO_ALCANZADO" and m["completa"] is False
+
+
+def test_un_control_que_falla_detiene_sin_enviar(tmp_path, app_referencia, datos_dir):
+    def control(_):
+        raise RuntimeError("sin MLflow")
+
+    codigo, enviados, _, publico, _ = correr_comparacion(tmp_path, app_referencia, datos_dir, lambda n: None, control=control)
+    assert codigo == 4 and enviados == [] and publico["metadatos"]["interrupcion"]["motivo"] == "CONTROL_NO_VERIFICABLE"
+
+
+def test_la_ejecucion_interrumpida_no_entra_en_la_comparacion_ni_se_mezcla(tmp_path, app_referencia, datos_dir):
+    from evaluacion.comparativa import ErrorComparacion, comparar
+
+    codigo, _, privado, _, _ = correr_comparacion(tmp_path, app_referencia, datos_dir, lambda n: httpx.Response(503))
+    assert codigo == 4
+    with pytest.raises(ErrorComparacion) as error:
+        comparar([privado], "A")
+    assert error.value.codigo == "EJECUCION_INCOMPLETA"

@@ -29,7 +29,7 @@ def resumen(casos):
 def reporte(alt, rep, minuto, conjuntos, **meta):
     m = {"modo": "comparacion", "alternativa": alt, "indices_repeticion": [rep], "git": "g" * 40, "datos": {"p.parquet": "d"}, "timeout": 75,
          "base_url": "http://x", "version": "1", "casos_por_conjunto": {c: len(v) for c, v in conjuntos.items()},
-         "conjuntos": {c: {"casos": "h"} for c in conjuntos}, "ejecucion_id": f"{alt}{rep}",
+         "conjuntos": {c: {"casos": "h"} for c in conjuntos}, "ejecucion_id": f"{alt}{rep}", "comparacion_id": "c" * 32, "completa": True,
          "inicio": f"2026-11-28T10:{minuto:02d}:00-06:00", "fin": f"2026-11-28T10:{minuto:02d}:30-06:00", **meta}
     return {"metadatos": m, "conjuntos": {c: {"casos": [v], "resumenes": [resumen(v)]} for c, v in conjuntos.items()}}
 
@@ -86,6 +86,13 @@ def test_bootstrap_determinista_y_cero_con_listas_iguales():
     (lambda rs: rs[0]["metadatos"].update(fin="2026-11-28T10:05:00-06:00"), "EJECUCIONES_SOLAPADAS"),
     (lambda rs: rs[4]["conjuntos"]["DEV"]["casos"][0].pop(), "CASOS_DISTINTOS"),
     (lambda rs: [r["metadatos"].update(alternativa="C") for r in rs if r["metadatos"]["alternativa"] == "A"], "ALTERNATIVAS_INVALIDAS"),
+    # Corrección de los controles: una ejecución interrumpida nunca cuenta como repetición completa.
+    (lambda rs: rs[3]["metadatos"].update(completa=False, interrupcion={"motivo": "UMBRAL_INVALIDAS"}), "EJECUCION_INCOMPLETA"),
+    (lambda rs: rs[2]["metadatos"].pop("completa"), "EJECUCION_INCOMPLETA"),
+    # Sin mezclar intentos: otra comparación, o la misma ejecución dos veces.
+    (lambda rs: rs[5]["metadatos"].update(comparacion_id="d" * 32), "DISTINTO_COMPARACION_ID"),
+    (lambda rs: [r["metadatos"].pop("comparacion_id") for r in rs], "SIN_COMPARACION_ID"),
+    (lambda rs: rs[3]["metadatos"].update(ejecucion_id=rs[1]["metadatos"]["ejecucion_id"]), "EJECUCIONES_REPETIDAS"),
 ])
 def test_condiciones_distintas_impiden_la_comparacion(alterar, codigo):
     reportes = serie(iguales(), iguales())
