@@ -51,3 +51,15 @@ def test_pendientes_con_fragmento_literal_del_mensaje():
     pendientes = [(f["entrada"]["mensajes"], p["texto"]) for f in _filas() for p in f["esperado"]["pendientes"]]
     assert len(pendientes) == 5
     assert all(any(texto in m for m in mensajes) for mensajes, texto in pendientes)
+
+
+def test_registro_de_la_comparacion_apunta_a_los_casos_aprobados(tmp_path):
+    from evaluacion.__main__ import RAIZ, leer_registro
+
+    entorno = {"EVAL_DEV_PATH": str(tmp_path / "dev.jsonl"), "EVAL_DEV_ANOTACIONES_PATH": str(tmp_path / "anot.json")}
+    pares = leer_registro(RAIZ / "evaluacion" / "registro_comparativa.json", "comparacion", entorno, RAIZ)
+    (dev, rutas_dev), (propios, rutas_propios) = pares
+    assert (dev.id, dev.rol, dev.n_casos, dev.privado) == ("DEV", "desarrollo", 84, False)
+    assert (propios.id, propios.rol, propios.n_casos, propios.n_mensajes, propios.privado) == ("PROPIOS", "validacion_publica", 15, 17, False)
+    assert dict(propios.sha256) == HASHES_APROBADOS and rutas_propios == {"casos": CASOS, "anotaciones": ANOTACIONES}
+    assert dev.todos_criticos and propios.todos_criticos and not dev.excepciones_clave_generica

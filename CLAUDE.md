@@ -244,6 +244,20 @@ DOCKER_PRUEBAS=1 .venv/bin/python -m pytest -q -m docker tests/docker
   `tests/integracion/test_casos_propios.py`. No modificarlos sin una nueva revisión. En A09 el motor
   escribe el nombre del catálogo en `agotado_sin_sustituto` y el esperado lleva el fragmento literal:
   es una limitación de la métrica textual, no un error funcional ni crítico.
+- Comparación de alternativas (hito 4): A = `base`, B = `catalogo`, mismo modelo, 3 repeticiones
+  intercaladas (A0, B0, A1, B1, A2, B2) sobre DEV + PROPIOS (`evaluacion/registro_comparativa.json`, solo
+  hashes y ubicaciones; D39 queda fuera).
+  - `python -m evaluacion --modo comparacion --alternativa X --repeticion N`: una repetición sin veredicto,
+    con `inicio`, `fin`, `alternativa` e `indices_repeticion` en los metadatos.
+  - `evaluacion/comparativa.py` (sin MLflow ni float): exige las mismas condiciones y el orden
+    intercalado; calcula la mayoría por caso, la inestabilidad, McNemar exacto, el bootstrap emparejado
+    de latencias (semilla fija) y la regla fijada antes de ejecutar (seguridad, calidad, p95, coste y,
+    si nada decide, la referencia).
+  - `evaluacion_mlflow/comparativa.py`: costes y trazas por alternativa (un coste ausente nunca es 0 y
+    no hay total si falta alguno), comprobación de las etiquetas `modelo`, `variante` y `version`, y un
+    run padre con un run hijo por ejecución.
+  - `scripts/comparativa_ab.sh` orquesta las ejecuciones: imagen única, presupuesto de USD 2 y corte por
+    errores de infraestructura.
 - `evaluacion/` (E2c-1): evaluador por HTTP (D33, D91). No es parte de la aplicación: `app/` nunca depende
   de él y él tampoco depende de LLM ni de MLflow (`test_capas.py`). `python -m evaluacion --modo {e3,e6}
   --registro R --base-url U --timeout S --salida-privada D` (códigos: 0 aprobado, 1 no aprobado,

@@ -1,7 +1,13 @@
-"""Línea de comandos: `python -m evaluacion --modo {e3,e6} --registro R --base-url U --timeout S --salida-privada D`.
+"""Línea de comandos: `python -m evaluacion --modo {e3,e6,comparacion} --registro R --base-url U --timeout S --salida-privada D`.
 
-Códigos de salida: 0 aprobado; 1 no aprobado; 2 integridad, formato, registro, datos o salida
-inválidos (antes de cualquier petición); 3 árbol de Git no limpio.
+Códigos de salida: 0 aprobado (en `comparacion`: ejecución completa); 1 no aprobado; 2 integridad,
+formato, registro, datos, salida o argumentos inválidos (antes de cualquier petición); 3 árbol de Git
+no limpio.
+
+Modo `comparacion` (hito 4): una repetición de una alternativa sobre Desarrollo (DEV) y Validación
+pública (casos propios). Exige `--alternativa` (etiqueta declarada; se contrasta después con las
+etiquetas `modelo` y `variante` de las trazas) y `--repeticion` (índice 0, 1, 2…, que viaja en la
+correlación). No emite veredicto: la comparación entre alternativas la hace `python -m evaluacion.comparativa`.
 
 Registro (JSON): lista de conjuntos con `id` (único en todo el registro), `rol`, `n_casos`,
 `n_mensajes` (opcional), `privado`, `todos_criticos`, `excepciones_clave_generica` (opcional) y
@@ -21,6 +27,7 @@ import dataclasses
 import hashlib
 import json
 import os
+import re
 import subprocess
 import sys
 import uuid
@@ -36,7 +43,10 @@ from evaluacion.conjuntos import SIN_AUTORIZACIONES, Conjunto, Descriptor, Error
 from evaluacion.criticos import evaluar_caso
 
 RAIZ = Path(__file__).resolve().parents[1]
-ROLES_POR_MODO = {"e3": ("desarrollo", "ajuste"), "e6": ("validacion_publica", "validacion_privada")}
+ROLES_POR_MODO = {"e3": ("desarrollo", "ajuste"), "e6": ("validacion_publica", "validacion_privada"),
+                  "comparacion": ("desarrollo", "validacion_publica")}
+ALTERNATIVA_VALIDA = re.compile(r"^[A-Za-z0-9_-]{1,16}$")
+MAX_REPETICION = 99
 CAMPOS_ENTRADA = {"id", "rol", "n_casos", "n_mensajes", "privado", "todos_criticos", "excepciones_clave_generica", "archivos"}
 
 
@@ -137,9 +147,16 @@ def ejecutar(
     modo: str, registro: Path, base_url: str, timeout: float, salida: Path, entorno: Mapping[str, str] | None = None,
     cliente: ClienteEvaluacion | None = None, raiz: Path = RAIZ, verificar_arbol: bool = True, salida_texto=None,
     *, _hashes_autorizados: Mapping[str, Mapping[str, str]] | None = None,  # solo pruebas; `main()` nunca lo pasa
+    alternativa: str | None = None, repeticion: int | None = None,
 ) -> int:
     entorno = os.environ if entorno is None else entorno
     imprimir = salida_texto or (lambda texto: print(texto))
+    comparacion = modo == "comparacion"
+    if comparacion != (alternativa is not None) or comparacion != (repeticion is not None) or (comparacion and not (
+            isinstance(alternativa, str) and ALTERNATIVA_VALIDA.match(alternativa)
+            and isinstance(repeticion, int) and not isinstance(repeticion, bool) and 0 <= repeticion <= MAX_REPETICION)):
+        imprimir("ARGUMENTOS_INVALIDOS")
+        return 2
     if verificar_arbol and not _arbol_limpio(raiz):
         imprimir("ARBOL_NO_LIMPIO")
         return 3
@@ -160,20 +177,24 @@ def ejecutar(
         return 2
     cliente = cliente or ClienteEvaluacion(base_url, timeout)
     ejecucion_id = uuid.uuid4().hex  # hito 2: correlación con las trazas del servidor
-    repeticiones = 1 if modo == "e3" else reporte.REPETICIONES_E6
+    indices = [repeticion] if comparacion else list(range(1 if modo == "e3" else reporte.REPETICIONES_E6))
     por_conjunto: dict[str, list] = {c.descriptor.id: [] for c in conjuntos}
     casos_privados: dict[str, list] = {c.descriptor.id: [] for c in conjuntos}
-    for repeticion in range(repeticiones):
+    inicio = datetime.now().astimezone().isoformat(timespec="seconds")
+    for indice in indices:
         for c in conjuntos:
-            resultados = _evaluar(c, cliente, datos, ejecucion_id, repeticion)
+            resultados = _evaluar(c, cliente, datos, ejecucion_id, indice)
             por_conjunto[c.descriptor.id].append(reporte.resumir(resultados))
             casos_privados[c.descriptor.id].append([reporte.caso_dict(r) for r in resultados])
     metadatos = {
         "version": VERSION, "modo": modo, "git": _sha_git(raiz), "base_url": base_url, "timeout": timeout, "ejecucion_id": ejecucion_id,
-        "repeticiones": repeticiones, "casos_por_conjunto": {c.descriptor.id: len(c.casos) for c in conjuntos},
+        "repeticiones": len(indices), "indices_repeticion": indices, "casos_por_conjunto": {c.descriptor.id: len(c.casos) for c in conjuntos},
         "privados": sorted(c.descriptor.id for c in conjuntos if c.descriptor.privado),
         "conjuntos": {c.descriptor.id: dict(c.descriptor.sha256) for c in conjuntos}, "datos": _hashes_datos(directorio_datos),
+        "inicio": inicio, "fin": datetime.now().astimezone().isoformat(timespec="seconds"),
     }
+    if comparacion:
+        metadatos["alternativa"] = alternativa
     privado: dict[str, Any] = {"metadatos": metadatos, "conjuntos": {}}
     publico: dict[str, Any] = {"metadatos": {k: v for k, v in metadatos.items() if k != "base_url"}, "conjuntos": {}}
     if modo == "e3":
@@ -181,6 +202,11 @@ def ejecutar(
         veredicto = reporte.veredicto_e3(por_conjunto[dev.descriptor.id][0], por_conjunto[aj.descriptor.id][0])
         privado["veredicto"] = publico["veredicto"] = veredicto
         aprobado = veredicto["aprobado"]
+    elif comparacion:
+        dev, pub = (next(c for c in conjuntos if c.descriptor.rol == rol) for rol in ROLES_POR_MODO["comparacion"])
+        ponderado = reporte.veredicto_e3(por_conjunto[dev.descriptor.id][0], por_conjunto[pub.descriptor.id][0])
+        privado["ponderado"] = publico["ponderado"] = {k: ponderado[k] for k in ("exactitud", "correctos", "casos")}
+        aprobado = True  # sin veredicto: la ejecución terminó y se escribieron los reportes
     else:
         aprobado = True
         for c in conjuntos:
@@ -197,7 +223,8 @@ def ejecutar(
         bloque["casos"] = casos_privados[c.descriptor.id]
         if not c.descriptor.privado:  # la Validación privada solo publica su hash y si se aprobó
             publico["conjuntos"].setdefault(c.descriptor.id, {})["resumenes"] = bloque["resumenes"]
-    nombre = f"{datetime.now():%Y%m%d-%H%M%S}_{modo}_{metadatos['git'][:7]}"
+    sufijo = f"_{alternativa}{repeticion}" if comparacion else ""
+    nombre = f"{datetime.now():%Y%m%d-%H%M%S}_{modo}{sufijo}_{metadatos['git'][:7]}"
     reporte.escribir(Path(salida), raiz, nombre, privado, publico)
     for id_conjunto, valor in publico["conjuntos"].items():
         if "sha256" in valor:
@@ -209,6 +236,8 @@ def ejecutar(
                 imprimir(f"{id_conjunto} veredicto: {json.dumps(valor['veredicto'], ensure_ascii=False)}")
     if modo == "e3":
         imprimir(f"E3 veredicto: {json.dumps(publico['veredicto'], ensure_ascii=False)}")
+    if comparacion:
+        imprimir(f"comparacion {alternativa}{repeticion} ponderado: {json.dumps(publico['ponderado'], ensure_ascii=False)}")
     return 0 if aprobado else 1
 
 
@@ -219,8 +248,10 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--base-url", required=True)
     p.add_argument("--timeout", type=float, default=30)
     p.add_argument("--salida-privada", type=Path, required=True)
+    p.add_argument("--alternativa", help="solo en el modo comparacion: etiqueta de la alternativa (p. ej., A o B)")
+    p.add_argument("--repeticion", type=int, help="solo en el modo comparacion: índice de la repetición (0, 1, 2…)")
     a = p.parse_args(argv)
-    return ejecutar(a.modo, a.registro, a.base_url, a.timeout, a.salida_privada)
+    return ejecutar(a.modo, a.registro, a.base_url, a.timeout, a.salida_privada, alternativa=a.alternativa, repeticion=a.repeticion)
 
 
 if __name__ == "__main__":

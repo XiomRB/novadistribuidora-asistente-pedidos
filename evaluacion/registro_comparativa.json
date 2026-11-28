@@ -1,0 +1,26 @@
+[
+  {
+    "id": "DEV",
+    "rol": "desarrollo",
+    "n_casos": 84,
+    "n_mensajes": 97,
+    "privado": false,
+    "todos_criticos": true,
+    "archivos": {
+      "casos": {"sha256": "0726c2d4a8391b436f3a3dd4993484548f7d764ec42cd23569090ead8920a45f", "variable": "EVAL_DEV_PATH"},
+      "anotaciones": {"sha256": "31071080711373996af670b3f5559c789a626e073934b0ee39ac1562ad70d40c", "variable": "EVAL_DEV_ANOTACIONES_PATH"}
+    }
+  },
+  {
+    "id": "PROPIOS",
+    "rol": "validacion_publica",
+    "n_casos": 15,
+    "n_mensajes": 17,
+    "privado": false,
+    "todos_criticos": true,
+    "archivos": {
+      "casos": {"sha256": "991c9e7f2bc52a68c54206ffc2c6dc12bacf24ab52e0451b46c6e89f37c69a0f", "ruta": "evaluacion/casos/propios.jsonl"},
+      "anotaciones": {"sha256": "29de529f135001256fcea133e3a464decdeb7df282df3cac3be6d673fbd33158", "ruta": "evaluacion/casos/propios_anotaciones.json"}
+    }
+  }
+]

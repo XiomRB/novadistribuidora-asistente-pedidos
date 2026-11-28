@@ -165,7 +165,7 @@ El evaluador se ejecuta en el equipo, fuera de los contenedores, y envía los ca
 
    ```bash
    .venv/bin/python -m evaluacion --modo e3 --registro /ruta/registro.json \
-     --base-url http://localhost:8000 --timeout 30 --salida-privada /ruta/salida
+     --base-url http://localhost:8000 --timeout 75 --salida-privada /ruta/salida
    ```
 
    - Escribe `reporte_privado.json` y `resumen_publico.json` en una subcarpeta de `--salida-privada`.
@@ -182,6 +182,54 @@ El evaluador se ejecuta en el equipo, fuera de los contenedores, y envía los ca
 
    Si falta alguna traza o algún coste (por ejemplo, porque MLflow estuvo detenido), el resultado indica
    `COSTES_INCOMPLETOS` y no se informa un total.
+
+## Comparación de alternativas
+
+La configuración entregada se eligió comparando dos alternativas con el mismo modelo
+(`anthropic/claude-haiku-5.5`) y solo distintas instrucciones: **A** = `base` (la de producción) y **B** =
+`catalogo`. Los resultados y su análisis están en `evidencia/` y la decisión, en `DECISIONES.md`.
+
+Para reproducirla hacen falta el entorno de Python del paso anterior, los casos de desarrollo del
+laboratorio y sus anotaciones (fuera del repositorio) y dos archivos de entorno idénticos salvo
+`LLM_INSTRUCCIONES`. Los casos propios ya están en `evaluacion/casos/`.
+
+1. **Ejecuciones** (3 repeticiones intercaladas: A0, B0, A1, B1, A2, B2; 594 solicitudes):
+
+   ```bash
+   EVAL_DEV_PATH=/ruta/mensajes_dev.jsonl EVAL_DEV_ANOTACIONES_PATH=/ruta/anotaciones_dev.json \
+     scripts/comparativa_ab.sh /ruta/env_A /ruta/env_B /ruta/salida
+   ```
+
+   - Construye la imagen una vez y la usa en todas las ejecuciones. Antes de cada una recrea la API
+     con el archivo de entorno de la alternativa y espera a que `/health` muestre MLflow disponible.
+   - Cada ejecución verifica los hashes de los conjuntos (`evaluacion/registro_comparativa.json`) y usa
+     un timeout de 75 s, mayor que el máximo del servidor (2 intentos de 30 s).
+   - Se detiene si el coste informado acumulado llega a USD 2 (`PRESUPUESTO_USD`) o si una ejecución
+     supera el 5 % de errores de infraestructura.
+   - Registra los hashes, la imagen y el orden en `registro_de_ejecucion.txt`.
+
+2. **Costes y trazas**, con la pila aún en marcha:
+
+   ```bash
+   MLFLOW_TRACKING_URI=http://localhost:5000 .venv/bin/python -m evaluacion_mlflow.comparativa costes \
+     --resumen /ruta/salida/ejecuciones/*/resumen_publico.json --salida /ruta/salida/costes.json
+   ```
+
+3. **Comparación** (McNemar exacto, inestabilidad, bootstrap de latencias y la regla de decisión):
+
+   ```bash
+   .venv/bin/python -m evaluacion.comparativa --reportes /ruta/salida/ejecuciones/* --referencia A \
+     --costes /ruta/salida/costes.json --salida-privada /ruta/salida/comparativa
+   ```
+
+4. **Registro en MLflow:** un run padre con la comparación y un run hijo por ejecución, en el
+   experimento `lab3-evaluaciones`:
+
+   ```bash
+   MLFLOW_TRACKING_URI=http://localhost:5000 .venv/bin/python -m evaluacion_mlflow.comparativa registrar \
+     --resumen /ruta/salida/ejecuciones/*/resumen_publico.json \
+     --comparativa /ruta/salida/comparativa/comparativa_publica.json --costes /ruta/salida/costes.json
+   ```
 
 ## Desarrollo y pruebas
 

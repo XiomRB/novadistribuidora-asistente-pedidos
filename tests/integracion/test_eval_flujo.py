@@ -376,3 +376,42 @@ def test_ex8_cli_sin_autorizacion_da_codigo_2_sin_crear_el_cliente(tmp_path, dat
     monkeypatch.setattr(cli, "_arbol_limpio", lambda raiz: True)
     codigo = cli.main(["--modo", "e6", "--registro", str(registro), "--base-url", "http://127.0.0.1:9", "--salida-privada", str(tmp_path / "salida")])
     assert (codigo, capsys.readouterr().out.split(), clientes) == (2, ["REGISTRO_INVALIDO"], []) and not (tmp_path / "salida").exists()
+
+
+# ====================================================================== hito 4: modo comparacion
+
+
+def test_comparacion_una_repeticion_con_alternativa_y_correlacion(tmp_path, app_referencia, datos_dir):
+    registro, entorno = preparar(tmp_path, app_referencia, ["desarrollo", "validacion_publica"], privado_rol=None)
+    encabezados = []
+    with TestClient(app_referencia, raise_server_exceptions=False) as tc:
+        def manejador(request):
+            encabezados.append(request.headers.get("x-evaluacion-repeticion"))
+            r = tc.post(request.url.path, content=request.content, headers={"content-type": "application/json"})
+            return httpx.Response(r.status_code, content=r.content)
+
+        cliente = ClienteEvaluacion(cliente=httpx.Client(transport=httpx.MockTransport(manejador), base_url="http://x"))
+        lineas = []
+        codigo = ejecutar("comparacion", registro, "http://x", 5, tmp_path / "salida", {**entorno, "DATA_DIR": str(datos_dir)}, cliente=cliente,
+                          raiz=RAIZ, verificar_arbol=False, salida_texto=lineas.append, alternativa="B", repeticion=2)
+    privado, publico = leer(tmp_path / "salida")
+    assert codigo == 0 and encabezados == ["2"] * (2 * len(MENSAJES))
+    assert publico["metadatos"]["alternativa"] == "B" and publico["metadatos"]["indices_repeticion"] == [2] and publico["metadatos"]["repeticiones"] == 1
+    assert publico["ponderado"] == {"exactitud": "100.00 %", "correctos": 2 * len(MENSAJES), "casos": 2 * len(MENSAJES)}
+    assert publico["metadatos"]["inicio"] <= publico["metadatos"]["fin"] and "veredicto" not in publico
+    assert all(len(b["casos"]) == 1 for b in privado["conjuntos"].values())
+    assert any(linea.startswith("comparacion B2 ponderado") for linea in lineas)
+    assert (tmp_path / "salida").iterdir().__next__().name.split("_")[2] == "B2"
+
+
+@pytest.mark.parametrize(("modo", "alternativa", "repeticion"), [
+    ("comparacion", None, 0), ("comparacion", "A", None), ("comparacion", "A B", 0), ("comparacion", "A", -1), ("comparacion", "A", True),
+    ("comparacion", "A" * 17, 0), ("e3", "A", 0), ("e3", None, 1),
+])
+def test_comparacion_argumentos_invalidos_sin_peticiones(tmp_path, app_referencia, datos_dir, modo, alternativa, repeticion):
+    registro, entorno = preparar(tmp_path, app_referencia, ["desarrollo", "validacion_publica", "ajuste"], privado_rol=None)
+    cliente, llamadas = _cliente_contador()
+    lineas = []
+    codigo = ejecutar(modo, registro, "http://x", 5, tmp_path / "salida", {**entorno, "DATA_DIR": str(datos_dir)}, cliente=cliente, raiz=RAIZ,
+                      verificar_arbol=False, salida_texto=lineas.append, alternativa=alternativa, repeticion=repeticion)
+    assert (codigo, lineas, llamadas) == (2, ["ARGUMENTOS_INVALIDOS"], []) and not (tmp_path / "salida").exists()

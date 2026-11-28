@@ -307,3 +307,35 @@ def test_traza_ausente_en_el_servidor_queda_no_confirmada(datos, almacen, monkey
     assert c["no_confirmadas"] == 1 and c["exportadas"] == 1 and c["incompletas"] == 0 and c["en_curso"] == 0
     assert len(iniciadas) == 2  # nunca se reexporta
     assert [t.info.tags["evaluacion.caso"] for t in trazas(filtro="tags.`evaluacion.ejecucion` = 'v3'")] == ["C1"]
+
+
+# --- Hito 4: comparación de alternativas ---------------------------------------------------------
+
+
+def test_comparativa_run_padre_con_hijos_y_sin_coste_ausente_como_cero(datos, almacen, tmp_path):
+    from evaluacion.comparativa import comparar
+    from evaluacion_mlflow.comparativa import costes, registrar_comparativa
+    from tests.unit.test_eval_comparativa import iguales, serie
+
+    with TestClient(crear_app(datos=datos, interprete=InterpreteLLM(Cadena(con_uso(0.001), con_uso(None)), "x"), observabilidad=observabilidad(almacen))) as cliente:
+        pedir(cliente, ejecucion="A0", caso="D000", conjunto="DEV", repeticion="0", privado="0")
+        pedir(cliente, ejecucion="B0", caso="D000", conjunto="DEV", repeticion="0", privado="0")  # sin coste informado
+    rutas = []
+    for alt in ("A", "B"):
+        resumen = {"metadatos": {"alternativa": alt, "indices_repeticion": [0], "ejecucion_id": f"{alt}0", "git": "zqxversion", "modo": "comparacion",
+                                 "casos_por_conjunto": {"DEV": 1}, "repeticiones": 1, "timeout": 75, "conjuntos": {"DEV": {"casos": "h"}}, "privados": []},
+                   "conjuntos": {}, "ponderado": {"exactitud": "100.00 %", "correctos": 1, "casos": 1}}
+        rutas.append(tmp_path / f"{alt}.json")
+        rutas[-1].write_text(json.dumps(resumen), encoding="utf-8")
+    agregados = costes(rutas, espera_s=5)
+    assert agregados["alternativas"]["A"]["coste_total_usd"] == 0.001 and agregados["alternativas"]["B"]["coste_total_usd"] is None
+    assert "VARIANTES_IGUALES" in agregados["incidencias"]  # el trazador de la prueba usa la misma variante
+    (tmp_path / "costes.json").write_text(json.dumps(agregados), encoding="utf-8")
+    _, publica = comparar(serie(iguales(n=1, casos=1), iguales(n=1, casos=1)), "A", agregados)
+    (tmp_path / "comparativa.json").write_text(json.dumps(publica), encoding="utf-8")
+    padre, hijos = registrar_comparativa(rutas, tmp_path / "comparativa.json", tmp_path / "costes.json", espera_s=5)
+    run = mlflow.get_run(padre)
+    assert run.data.metrics["A.coste_total_usd"] == 0.001 and "B.coste_total_usd" not in run.data.metrics
+    assert run.data.tags["comparable"] == "false" and run.data.params["repeticiones"] == "1"
+    assert [mlflow.get_run(h).data.tags.get("mlflow.parentRunId") for h in hijos] == [padre, padre]
+    assert [mlflow.get_run(h).data.tags["alternativa"] for h in hijos] == ["A", "B"]
