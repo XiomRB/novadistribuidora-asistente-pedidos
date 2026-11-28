@@ -339,3 +339,17 @@ def test_comparativa_run_padre_con_hijos_y_sin_coste_ausente_como_cero(datos, al
     assert run.data.tags["comparable"] == "false" and run.data.params["repeticiones"] == "1"
     assert [mlflow.get_run(h).data.tags.get("mlflow.parentRunId") for h in hijos] == [padre, padre]
     assert [mlflow.get_run(h).data.tags["alternativa"] for h in hijos] == ["A", "B"]
+
+
+def test_presupuesto_confirma_cada_traza_con_su_coste_en_mlflow_real(datos, almacen):
+    """Corrección de los controles (hito 4): el control lee las trazas reales por (conjunto, repetición, caso)."""
+    from evaluacion_mlflow.orquestador import Presupuesto, leer_costes_mlflow
+
+    with TestClient(crear_app(datos=datos, interprete=InterpreteLLM(Cadena(con_uso(0.001), con_uso(None)), "x"), observabilidad=observabilidad(almacen))) as cliente:
+        pedir(cliente, ejecucion="p1", caso="C0", conjunto="PUB", repeticion="0", privado="0")
+        pedir(cliente, ejecucion="p1", caso="C1", conjunto="PUB", repeticion="0", privado="0")  # sin coste informado
+    p = Presupuesto(2.0, leer_costes_mlflow(), espera_s=5, intervalo_s=0.2)
+    assert p("p1", (("PUB", "0", "C0"),)) is None and p.estado()["coste_confirmado_usd"] == 0.001
+    assert p("p1", (("PUB", "0", "C0"), ("PUB", "0", "C1"))) == "COSTE_NO_DETERMINADO"
+    assert p.estado()["trazas_confirmadas"] == 1  # la ausente no se cuenta como 0
+    assert Presupuesto(2.0, leer_costes_mlflow(), espera_s=1, intervalo_s=0.2)("p1", (("PUB", "0", "C9"),)) == "TRAZA_NO_CONFIRMADA"

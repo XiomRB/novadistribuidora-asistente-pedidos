@@ -494,18 +494,21 @@ def test_timeout_y_conexion_cuentan_como_invalidas(tmp_path, app_referencia, dat
 def test_el_control_se_consulta_antes_de_cada_solicitud(tmp_path, app_referencia, datos_dir):
     consultas = []
 
-    def control(ejecucion_id):
-        consultas.append(ejecucion_id)
+    def control(ejecucion_id, enviadas):
+        consultas.append((ejecucion_id, enviadas))
         return "PRESUPUESTO_ALCANZADO" if len(consultas) == 6 else None
 
     codigo, enviados, _, publico, _ = correr_comparacion(tmp_path, app_referencia, datos_dir, lambda n: None, control=control)
     m = publico["metadatos"]
     assert codigo == 4 and len(enviados) == 5 and len(consultas) == 6  # la 6.ª solicitud no se envía
-    assert set(consultas) == {m["ejecucion_id"]} and m["interrupcion"]["motivo"] == "PRESUPUESTO_ALCANZADO" and m["completa"] is False
+    assert {e for e, _ in consultas} == {m["ejecucion_id"]} and m["interrupcion"]["motivo"] == "PRESUPUESTO_ALCANZADO" and m["completa"] is False
+    # Cada consulta lleva las claves de las solicitudes ya enviadas, como las etiquetas de sus trazas.
+    assert [len(e) for _, e in consultas] == [0, 1, 2, 3, 4, 5]
+    assert consultas[-1][1] == tuple(("sint_desarrollo", "0", caso) for caso in enviados)
 
 
 def test_un_control_que_falla_detiene_sin_enviar(tmp_path, app_referencia, datos_dir):
-    def control(_):
+    def control(*_):
         raise RuntimeError("sin MLflow")
 
     codigo, enviados, _, publico, _ = correr_comparacion(tmp_path, app_referencia, datos_dir, lambda n: None, control=control)

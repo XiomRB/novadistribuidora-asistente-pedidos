@@ -5,7 +5,7 @@ import json
 
 import pytest
 
-from evaluacion_mlflow.orquestador import CosteInformado, Presupuesto, comparar_ab, entornos_equivalentes, variante_declarada
+from evaluacion_mlflow.orquestador import Presupuesto, comparar_ab, entornos_equivalentes, variante_declarada
 
 OK = {"estado": "degradado", "motivo": "conectividad_no_verificada"}
 ERROR = {"estado": "degradado", "motivo": "error_al_invocar_modelo"}
@@ -49,6 +49,34 @@ def entornos(tmp_path):
     return {"A": a, "B": b}
 
 
+class Reloj:
+    """Reloj simulado: `dormir` avanza el tiempo; nada espera de verdad."""
+
+    def __init__(self):
+        self.t = 0.0
+
+    def __call__(self):
+        return self.t
+
+    def dormir(self, dt):
+        self.t += dt
+
+
+class Almacen:
+    """MLflow simulado: cada traza se vuelve visible `retraso` segundos después de su solicitud, y su
+    coste, `retraso_coste` segundos después (antes se ve como None); `coste=None` = no informado."""
+
+    def __init__(self, reloj):
+        self.reloj, self.trazas = reloj, {}
+
+    def registrar(self, eid, clave, coste, retraso=0.5, retraso_coste=0.0):
+        self.trazas.setdefault(eid, {})[clave] = (self.reloj() + retraso, self.reloj() + retraso + retraso_coste, coste)
+
+    def leer(self, eid):
+        ahora = self.reloj()
+        return {c: (coste if ahora >= t_coste else None) for c, (t_traza, t_coste, coste) in self.trazas.get(eid, {}).items() if ahora >= t_traza}
+
+
 def meta(alt, rep, cid, completa=True, enviadas=10, interrupcion=None):
     m = {"ejecucion_id": f"{cid[:4]}{alt}{rep}", "completa": completa, "solicitudes_enviadas": enviadas, "comparacion_id": cid}
     if interrupcion:
@@ -56,136 +84,205 @@ def meta(alt, rep, cid, completa=True, enviadas=10, interrupcion=None):
     return m
 
 
-def evaluador(fallos=None, solicitudes=10, coste_por_solicitud=0.001, gasto=None):
-    """Evaluador falso: llama al control antes de cada solicitud, como el real. `fallos`: {nombre: motivo}."""
+def evaluador(almacen, fallos=None, solicitudes=10, coste=0.001, retraso=0.5, retraso_coste=0.0, guion=None, comprobar=None):
+    """Evaluador falso que llama al control antes de cada solicitud con las claves enviadas, como el real.
+    `guion(nombre, i) -> dict` cambia coste / retrasos de la solicitud i. `comprobar(eid, enviadas)` se llama
+    cuando el control deja pasar una solicitud."""
     llamadas = []
-    gasto = {} if gasto is None else gasto
 
     def evaluar(alt, rep, cid, control):
         nombre = f"{alt}{rep}"
         llamadas.append(nombre)
         m = meta(alt, rep, cid)
+        enviadas = []
         for i in range(solicitudes):
             try:
-                motivo = control(m["ejecucion_id"])
+                motivo = control(m["ejecucion_id"], tuple(enviadas))
             except Exception:
-                motivo = "CONTROL_NO_VERIFICABLE"  # como el evaluador real (`Vigilancia.antes`)
+                motivo = "CONTROL_NO_VERIFICABLE"  # como `Vigilancia.antes`
             if motivo:
                 return 4, meta(alt, rep, cid, completa=False, enviadas=i, interrupcion=motivo)
-            gasto[m["ejecucion_id"]] = gasto.get(m["ejecucion_id"], 0) + coste_por_solicitud
+            if comprobar:
+                comprobar(m["ejecucion_id"], tuple(enviadas))
+            clave = ("DEV", str(rep), f"D{i:03d}")
+            opciones = {"coste": coste, "retraso": retraso, "retraso_coste": retraso_coste, **((guion or (lambda *_: {}))(nombre, i))}
+            almacen.registrar(m["ejecucion_id"], clave, **opciones)
+            enviadas.append(clave)
         if nombre in (fallos or {}):
-            return 4, meta(alt, rep, cid, completa=False, enviadas=5, interrupcion=fallos[nombre])
+            return 4, meta(alt, rep, cid, completa=False, enviadas=solicitudes, interrupcion=fallos[nombre])
         return 0, m
 
-    return evaluar, llamadas, gasto
+    return evaluar, llamadas
 
 
-def presupuesto_de(gasto, limite=2.0):
-    return Presupuesto(limite, lambda e: CosteInformado(round(gasto[e], 8) if e in gasto else None, 10 if e in gasto else 0, 10))
+def entorno_de_prueba(limite=2.0, espera_s=30.0):
+    reloj = Reloj()
+    almacen = Almacen(reloj)
+    presupuesto = Presupuesto(limite, almacen.leer, espera_s=espera_s, intervalo_s=0.5, reloj=reloj, dormir=reloj.dormir)
+    return reloj, almacen, presupuesto
 
 
-def coste_final_de(gasto):
-    return lambda m: CosteInformado(round(gasto[m["ejecucion_id"]], 8) if m["ejecucion_id"] in gasto else None, 10, 10)
-
-
-def correr(tmp_path, entornos, infra, evaluar, gasto, limite=2.0, nombre="salida"):
+def correr(tmp_path, entornos, infra, evaluar, presupuesto, nombre="salida"):
     salida = tmp_path / nombre
-    codigo = comparar_ab(infra, evaluar, presupuesto_de(gasto, limite), salida, entornos, coste_final_de(gasto), dormir=lambda _: None)
+    codigo = comparar_ab(infra, evaluar, presupuesto, salida, entornos, dormir=lambda _: None)
     estado = json.loads((salida / "estado.json").read_text(encoding="utf-8")) if (salida / "estado.json").exists() else None
     return codigo, estado, salida
 
 
 def test_completa_en_orden_intercalado(tmp_path, entornos):
-    evaluar, llamadas, gasto = evaluador()
-    codigo, estado, salida = correr(tmp_path, entornos, Infra(), evaluar, gasto)
+    _, almacen, presupuesto = entorno_de_prueba()
+    evaluar, llamadas = evaluador(almacen)
+    codigo, estado, salida = correr(tmp_path, entornos, Infra(), evaluar, presupuesto)
     assert codigo == 0 and estado["estado"] == "completa" and llamadas == ["A0", "B0", "A1", "B1", "A2", "B2"]
-    assert all(e["completa"] for e in estado["ejecuciones"]) and estado["acumulado"]["coste_informado_usd"] == 0.06
+    assert all(e["completa"] and e["trazas_confirmadas"] == 10 for e in estado["ejecuciones"])
+    assert estado["acumulado"]["coste_confirmado_usd"] == 0.06 and estado["acumulado"]["trazas_confirmadas"] == 60
     assert "DETENIDA" not in (salida / "registro_de_ejecucion.txt").read_text(encoding="utf-8")
 
 
 def test_salud_con_error_al_invocar_modelo_bloquea_el_inicio(tmp_path, entornos):
-    evaluar, llamadas, gasto = evaluador()
-    codigo, estado, _ = correr(tmp_path, entornos, Infra(saludes=[ERROR]), evaluar, gasto)
+    _, almacen, presupuesto = entorno_de_prueba()
+    evaluar, llamadas = evaluador(almacen)
+    codigo, estado, _ = correr(tmp_path, entornos, Infra(saludes=[ERROR]), evaluar, presupuesto)
     assert codigo == 4 and llamadas == [] and estado["motivo"] == "SALUD_ERROR_AL_INVOCAR_MODELO" and estado["ejecuciones"] == []
 
 
 def test_error_persistente_tras_una_ejecucion_impide_la_siguiente_alternativa(tmp_path, entornos):
     # Antes de A0: lista. Tras A0, la API que terminó informa error_al_invocar_modelo: B0 no empieza.
-    evaluar, llamadas, gasto = evaluador()
+    _, almacen, presupuesto = entorno_de_prueba()
+    evaluar, llamadas = evaluador(almacen)
     infra = Infra(saludes=[OK, OK, ERROR])
-    codigo, estado, _ = correr(tmp_path, entornos, infra, evaluar, gasto)
+    codigo, estado, _ = correr(tmp_path, entornos, infra, evaluar, presupuesto)
     assert codigo == 4 and llamadas == ["A0"] and estado["motivo"] == "SALUD_ERROR_AL_INVOCAR_MODELO"
     assert infra.recreadas == ["A"]  # ni siquiera se recrea la API de B
     assert estado["salud"][-1]["motivos"] == ["error_al_invocar_modelo"]
 
 
 def test_ejecucion_interrumpida_detiene_la_comparacion_y_no_cuenta_como_completa(tmp_path, entornos):
-    evaluar, llamadas, gasto = evaluador(fallos={"B0": "UMBRAL_INVALIDAS"})
-    codigo, estado, salida = correr(tmp_path, entornos, Infra(), evaluar, gasto)
+    _, almacen, presupuesto = entorno_de_prueba()
+    evaluar, llamadas = evaluador(almacen, fallos={"B0": "UMBRAL_INVALIDAS"})
+    codigo, estado, salida = correr(tmp_path, entornos, Infra(), evaluar, presupuesto)
     assert codigo == 4 and llamadas == ["A0", "B0"] and estado["motivo"] == "EJECUCION_INTERRUMPIDA:B0:UMBRAL_INVALIDAS"
     b0 = estado["ejecuciones"][-1]
-    assert (b0["completa"], b0["codigo"], b0["interrupcion"], b0["solicitudes_enviadas"]) == (False, 4, {"motivo": "UMBRAL_INVALIDAS"}, 5)
+    assert (b0["completa"], b0["codigo"], b0["interrupcion"]) == (False, 4, {"motivo": "UMBRAL_INVALIDAS"})
     assert "DETENIDA motivo=EJECUCION_INTERRUMPIDA:B0:UMBRAL_INVALIDAS" in (salida / "registro_de_ejecucion.txt").read_text(encoding="utf-8")
 
 
-def test_el_presupuesto_se_aplica_antes_de_la_siguiente_solicitud(tmp_path, entornos):
-    # 0.3 USD por solicitud con un límite de 2: tras la 7.ª (2.1 informado) la 8.ª ya no se envía.
-    evaluar, llamadas, gasto = evaluador(coste_por_solicitud=0.3)
-    codigo, estado, _ = correr(tmp_path, entornos, Infra(), evaluar, gasto)
+# ====================================================================== presupuesto con exportación asíncrona
+
+
+def test_cada_solicitud_espera_la_confirmacion_de_las_anteriores(tmp_path, entornos):
+    # Cada traza tarda 3 s en verse: el control espera (reloj simulado) y nunca deja pasar una solicitud
+    # con una anterior sin confirmar.
+    reloj, almacen, presupuesto = entorno_de_prueba()
+    vistas = []
+
+    def comprobar(eid, enviadas):
+        vistas.append(len(enviadas))
+        assert set(presupuesto.confirmadas.get(eid, {})) == set(enviadas)
+
+    evaluar, llamadas = evaluador(almacen, retraso=3.0, comprobar=comprobar)
+    codigo, estado, _ = correr(tmp_path, entornos, Infra(), evaluar, presupuesto)
+    assert codigo == 0 and len(vistas) == 60 and reloj.t >= 3.0 * 60  # una espera por solicitud (incluida la última de cada una)
+    assert estado["acumulado"]["trazas_confirmadas"] == 60
+
+
+def test_coste_visible_despues_que_la_traza_se_sigue_esperando(tmp_path, entornos):
+    _, almacen, presupuesto = entorno_de_prueba()
+    evaluar, _ = evaluador(almacen, retraso=1.0, retraso_coste=2.0)  # la traza aparece primero sin coste
+    codigo, estado, _ = correr(tmp_path, entornos, Infra(), evaluar, presupuesto)
+    assert codigo == 0 and estado["acumulado"]["coste_confirmado_usd"] == 0.06
+
+
+def test_traza_no_visible_en_el_plazo_detiene_antes_de_la_siguiente(tmp_path, entornos):
+    _, almacen, presupuesto = entorno_de_prueba(espera_s=30.0)
+    evaluar, llamadas = evaluador(almacen, guion=lambda nombre, i: {"retraso": 45.0} if (nombre, i) == ("A0", 3) else {})
+    codigo, estado, _ = correr(tmp_path, entornos, Infra(), evaluar, presupuesto)
+    a0 = estado["ejecuciones"][0]
+    assert codigo == 4 and llamadas == ["A0"] and estado["motivo"] == "EJECUCION_INTERRUMPIDA:A0:TRAZA_NO_CONFIRMADA"
+    assert a0["solicitudes_enviadas"] == 4 and not a0["completa"] and a0["trazas_confirmadas"] == 3
+
+
+def test_coste_ausente_detiene_y_nunca_cuenta_como_cero(tmp_path, entornos):
+    _, almacen, presupuesto = entorno_de_prueba()
+    evaluar, llamadas = evaluador(almacen, guion=lambda nombre, i: {"coste": None} if (nombre, i) == ("A0", 2) else {})
+    codigo, estado, _ = correr(tmp_path, entornos, Infra(), evaluar, presupuesto)
+    a0 = estado["ejecuciones"][0]
+    assert codigo == 4 and estado["motivo"] == "EJECUCION_INTERRUMPIDA:A0:COSTE_NO_DETERMINADO"
+    assert a0["solicitudes_enviadas"] == 3 and (a0["coste_confirmado_usd"], a0["trazas_confirmadas"]) == (0.002, 2)  # la ausente no suma 0
+
+
+def test_la_ultima_solicitud_de_una_ejecucion_se_confirma_antes_de_la_siguiente(tmp_path, entornos):
+    _, almacen, presupuesto = entorno_de_prueba()
+    evaluar, llamadas = evaluador(almacen, guion=lambda nombre, i: {"coste": None} if (nombre, i) == ("A0", 9) else {})
+    codigo, estado, _ = correr(tmp_path, entornos, Infra(), evaluar, presupuesto)
+    assert codigo == 4 and llamadas == ["A0"] and estado["motivo"] == "CIERRE_NO_CONFIRMADO:A0:COSTE_NO_DETERMINADO"
+    assert estado["ejecuciones"][0]["confirmacion"]["sin_coste"] == 1
+
+
+def test_el_presupuesto_con_reserva_se_aplica_antes_de_la_siguiente_solicitud(tmp_path, entornos):
+    # 0.3 USD por solicitud, límite 2, reserva 2 x 0.3: con 1.5 confirmados (5 solicitudes), 1.5 + 0.6 >= 2.
+    _, almacen, presupuesto = entorno_de_prueba()
+    evaluar, llamadas = evaluador(almacen, coste=0.3)
+    codigo, estado, _ = correr(tmp_path, entornos, Infra(), evaluar, presupuesto)
     assert codigo == 4 and llamadas == ["A0"] and estado["motivo"] == "EJECUCION_INTERRUMPIDA:A0:PRESUPUESTO_ALCANZADO"
-    assert estado["ejecuciones"][0]["solicitudes_enviadas"] == 7 and not estado["ejecuciones"][0]["completa"]
+    assert estado["ejecuciones"][0]["solicitudes_enviadas"] == 5 and estado["acumulado"]["coste_confirmado_usd"] == 1.5
+    assert estado["acumulado"]["coste_confirmado_usd"] + 0.3 <= 2  # ni una solicitud más del mismo coste lo supera
 
 
 def test_el_presupuesto_suma_las_ejecuciones_anteriores(tmp_path, entornos):
-    # 0.04 por solicitud, 10 solicitudes: 0.4 por ejecución. Con límite 1, A1 se corta al llegar a 1 (0.8 + 5 x 0.04).
-    evaluar, llamadas, gasto = evaluador(coste_por_solicitud=0.04)
-    codigo, estado, _ = correr(tmp_path, entornos, Infra(), evaluar, gasto, limite=1.0)
-    assert codigo == 4 and llamadas == ["A0", "B0", "A1"] and estado["ejecuciones"][-1]["solicitudes_enviadas"] == 5
+    # 0.05 por solicitud: A0 0.5, B0 1.0; con límite 1.23 y reserva 0.1, A1 se corta tras 3 (1.15 + 0.1 >= 1.23).
+    _, almacen, presupuesto = entorno_de_prueba(limite=1.23)
+    evaluar, llamadas = evaluador(almacen, coste=0.05)
+    codigo, estado, _ = correr(tmp_path, entornos, Infra(), evaluar, presupuesto)
+    assert codigo == 4 and llamadas == ["A0", "B0", "A1"] and estado["ejecuciones"][-1]["solicitudes_enviadas"] == 3
+    assert estado["acumulado"]["ejecuciones"] == 3 and estado["acumulado"]["coste_confirmado_usd"] == 1.15
 
 
-def test_presupuesto_parcial_sin_convertir_ausentes_en_cero():
-    actual = {"e2": CosteInformado(None, 0, 3)}
-    p = Presupuesto(2.0, lambda e: actual[e])
-    p.cerrar("e1", CosteInformado(0.5, 8, 10))  # parcial: 8 de 10 trazas con coste
-    assert p("e2") is None and p.ultimo == {"coste_informado_usd": 0.5, "trazas_con_coste": 8, "trazas": 13}
-    vacio = Presupuesto(2.0, lambda e: CosteInformado(None, 0, 4))
-    assert vacio("e3") is None and vacio.ultimo["coste_informado_usd"] is None  # ausente, no 0
-    p.cerrar("e3", CosteInformado(1.5, 1, 1))
-    assert p("e2") == "PRESUPUESTO_ALCANZADO"  # 0.5 + 1.5 >= 2
+def test_estado_sin_trazas_es_none_y_el_cero_informado_se_distingue():
+    reloj = Reloj()
+    almacen = Almacen(reloj)
+    p = Presupuesto(2.0, almacen.leer, reloj=reloj, dormir=reloj.dormir)
+    assert p.estado()["coste_confirmado_usd"] is None and p(None) is None  # sin datos: None, no 0
+    almacen.registrar("e", ("DEV", "0", "D000"), 0.0, retraso=0)
+    assert p("e", (("DEV", "0", "D000"),)) is None and p.estado()["coste_confirmado_usd"] == 0.0  # 0 informado sí es 0
 
 
 def test_un_control_que_falla_detiene(tmp_path, entornos):
-    evaluar, llamadas, gasto = evaluador()
+    reloj = Reloj()
 
     def roto(_):
         raise RuntimeError("mlflow caído")
 
-    salida = tmp_path / "s"
-    codigo = comparar_ab(Infra(), evaluar, Presupuesto(2.0, roto), salida, entornos, coste_final_de(gasto), dormir=lambda _: None)
-    estado = json.loads((salida / "estado.json").read_text(encoding="utf-8"))
+    presupuesto = Presupuesto(2.0, roto, reloj=reloj, dormir=reloj.dormir)
+    evaluar, llamadas = evaluador(Almacen(reloj))
+    codigo, estado, _ = correr(tmp_path, entornos, Infra(), evaluar, presupuesto)
+    # Antes de la 1.ª solicitud no hay anteriores que confirmar; antes de la 2.ª, la lectura falla y se detiene.
     assert codigo == 4 and llamadas == ["A0"] and estado["motivo"] == "EJECUCION_INTERRUMPIDA:A0:CONTROL_NO_VERIFICABLE"
-    assert estado["ejecuciones"][0]["solicitudes_enviadas"] == 0
+    assert estado["ejecuciones"][0]["solicitudes_enviadas"] == 1
 
 
 def test_nueva_comparacion_con_identificadores_nuevos_y_sin_reanudar(tmp_path, entornos):
-    evaluar, _, gasto = evaluador(fallos={"A0": "UMBRAL_INVALIDAS"})
-    _, primero, salida = correr(tmp_path, entornos, Infra(), evaluar, gasto, nombre="s1")
-    evaluar2, llamadas2, gasto2 = evaluador()
-    assert comparar_ab(Infra(), evaluar2, presupuesto_de(gasto2), salida, entornos, coste_final_de(gasto2)) == 2  # misma salida: no empieza
+    _, almacen, presupuesto = entorno_de_prueba()
+    evaluar, _ = evaluador(almacen, fallos={"A0": "UMBRAL_INVALIDAS"})
+    _, primero, salida = correr(tmp_path, entornos, Infra(), evaluar, presupuesto, nombre="s1")
+    _, almacen2, presupuesto2 = entorno_de_prueba()
+    evaluar2, llamadas2 = evaluador(almacen2)
+    assert comparar_ab(Infra(), evaluar2, presupuesto2, salida, entornos) == 2  # misma salida: no empieza
     assert llamadas2 == []
-    codigo, segundo, _ = correr(tmp_path, entornos, Infra(), evaluar2, gasto2, nombre="s2")
+    codigo, segundo, _ = correr(tmp_path, entornos, Infra(), evaluar2, presupuesto2, nombre="s2")
     assert codigo == 0 and segundo["comparacion_id"] != primero["comparacion_id"]
     ids1 = {e["ejecucion_id"] for e in primero["ejecuciones"]}
     ids2 = {e["ejecucion_id"] for e in segundo["ejecuciones"]}
     assert not ids1 & ids2 and segundo["ejecuciones"][0]["ejecucion"] == "A0"  # empieza desde A0, sin reanudar
-    assert segundo["acumulado"]["coste_informado_usd"] == 0.06  # el gasto de la comparación anterior no se mezcla
+    assert segundo["acumulado"]["coste_confirmado_usd"] == 0.06  # el gasto de la comparación anterior no se mezcla
 
 
 def test_imagen_o_variante_distintas_detienen(tmp_path, entornos):
-    evaluar, llamadas, gasto = evaluador()
-    codigo, estado, _ = correr(tmp_path, entornos, Infra(imagen="sha256:otra"), evaluar, gasto, nombre="i")
+    _, almacen, presupuesto = entorno_de_prueba()
+    evaluar, llamadas = evaluador(almacen)
+    codigo, estado, _ = correr(tmp_path, entornos, Infra(imagen="sha256:otra"), evaluar, presupuesto, nombre="i")
     assert codigo == 4 and estado["motivo"] == "IMAGEN_DISTINTA" and llamadas == []
-    codigo, estado, _ = correr(tmp_path, entornos, Infra(variantes={"A": "base", "B": "base"}), evaluar, gasto, nombre="v")
+    codigo, estado, _ = correr(tmp_path, entornos, Infra(variantes={"A": "base", "B": "base"}), evaluar, presupuesto, nombre="v")
     assert codigo == 4 and estado["motivo"] == "VARIANTE_DISTINTA" and llamadas == ["A0"]
 
 

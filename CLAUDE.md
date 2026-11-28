@@ -260,8 +260,11 @@ DOCKER_PRUEBAS=1 .venv/bin/python -m pytest -q -m docker tests/docker
     imagen única, un `comparacion_id` nuevo y una salida nueva (nunca reanuda). Controles: `/health` antes de
     A0 y entre ejecuciones (`error_al_invocar_modelo` detiene); umbral del 5 % de inválidas por ejecución en
     el evaluador (todo lo que no sea 200 con JSON del contrato, 503 incluido; corta en el acto); presupuesto
-    de USD 2 sobre el coste informado, consultado antes de cada solicitud (`control` de `ejecutar`; un
-    ausente nunca es 0). Una ejecución cortada lleva `completa: false` y `comparativa.py` la rechaza. Es el
+    de USD 2 (`Presupuesto`, el `control(ejecucion_id, enviadas)` de `ejecutar`): antes de cada solicitud,
+    las anteriores deben tener su traza confirmada en MLflow con coste numérico (espera acotada; al cerrar
+    cada ejecución también la última). Sin traza o sin coste, se detiene (`TRAZA_NO_CONFIRMADA`,
+    `COSTE_NO_DETERMINADO`): un ausente nunca es 0 y no hay máximo garantizado por solicitud. Se detiene
+    si confirmado + 2 x el mayor coste individual llega al límite. Una ejecución cortada lleva `completa: false` y `comparativa.py` la rechaza. Es el
     único módulo de `evaluacion_mlflow/` que usa el evaluador, y solo dentro de `main`.
 - `evaluacion/` (E2c-1): evaluador por HTTP (D33, D91). No es parte de la aplicación: `app/` nunca depende
   de él y él tampoco depende de LLM ni de MLflow (`test_capas.py`). `python -m evaluacion --modo {e3,e6}

@@ -211,8 +211,11 @@ laboratorio y sus anotaciones (fuera del repositorio) y dos archivos de entorno 
        correcto no garantiza el proveedor: nunca llama al modelo);
      - si en una ejecución las solicitudes inválidas superan el 5 % (todo lo que no sea HTTP 200 con un
        JSON conforme al contrato, HTTP 503 incluido); la ejecución se corta en ese momento;
-     - si el coste informado acumulado llega a USD 2 (`PRESUPUESTO_USD`), comprobado antes de cada
-       solicitud. Los costes ausentes no cuentan como 0: se informan la suma parcial y la cobertura.
+     - por presupuesto (`PRESUPUESTO_USD`, USD 2), comprobado antes de cada solicitud. Antes de enviar la
+       siguiente, cada solicitud anterior debe tener su traza en MLflow con el coste informado (con una
+       espera acotada, porque la API exporta en segundo plano). Si una traza no aparece o llega sin
+       coste, se detiene: un coste ausente nunca cuenta como 0. También se detiene si lo confirmado en
+       la comparación, más una reserva de 2 veces el mayor coste de una solicitud, llega al límite.
    - Una ejecución cortada queda marcada como incompleta y el análisis la rechaza.
    - Registra los hashes, la imagen, el orden, la salud, los contadores y el motivo de una parada en
      `registro_de_ejecucion.txt` y `estado.json`.

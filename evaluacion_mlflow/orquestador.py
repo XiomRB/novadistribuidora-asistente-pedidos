@@ -18,12 +18,13 @@ Controles (corrección tras el intento fallido; ninguno cambia los reintentos ni
 2. Inválidas: el evaluador se detiene en cuanto las inválidas (cualquier respuesta que no sea HTTP 200
    con un JSON conforme al contrato, 503 incluido) superan el 5 % de las solicitudes planificadas; la
    comparación se detiene entonces sin iniciar la siguiente alternativa ni repetición.
-3. Presupuesto: antes de **cada** solicitud se suma el coste informado por OpenRouter en las trazas de
-   esta comparación (ejecuciones anteriores + la actual). Los costes ausentes nunca cuentan como 0:
-   se informa la suma parcial y la cobertura por separado. Con la suma >= el límite (USD 2), se detiene.
-   Límite conocido: las trazas se exportan en segundo plano, así que la última solicitud puede no estar
-   aún en la suma (del orden de una solicitud, unas milésimas de dólar). Si la suma no puede
-   comprobarse, también se detiene.
+3. Presupuesto (`Presupuesto`): antes de **cada** solicitud, todas las anteriores de la ejecución deben
+   tener su traza confirmada en MLflow con un coste numérico (espera acotada, porque la API exporta en
+   segundo plano); al terminar cada ejecución se confirma también la última. Si una traza no aparece o
+   no informa coste, se detiene (`TRAZA_NO_CONFIRMADA` / `COSTE_NO_DETERMINADO`): un coste ausente
+   nunca cuenta como 0 y no hay un máximo garantizado por solicitud. El acumulado (todas las ejecuciones
+   de la comparación) más una reserva de 2 x el mayor coste individual no puede llegar al límite (USD 2).
+   Si MLflow no puede leerse, también se detiene (`CONTROL_NO_VERIFICABLE`).
 4. Una ejecución detenida queda marcada como incompleta (`completa: false`) y el análisis la rechaza.
 
 Salida: `registro_de_ejecucion.txt` (hashes, imagen, orden, salud, contadores y motivo de parada) y
@@ -41,13 +42,13 @@ import subprocess
 import sys
 import time
 import uuid
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from evaluacion_mlflow.registro import ETIQUETA, _atributo, _mlflow, costes_de_ejecucion
+from evaluacion_mlflow.registro import ETIQUETA, _atributo, _mlflow
 
 RAIZ = Path(__file__).resolve().parents[1]
 REGISTRO_CONJUNTOS = Path("evaluacion/registro_comparativa.json")
@@ -70,61 +71,109 @@ def ahora() -> str:
 
 # ====================================================================== presupuesto
 
+Clave = tuple[str, str, str]  # (conjunto, repetición, caso) de una solicitud, como las etiquetas de su traza
+ESPERA_CONFIRMACION_S = 30.0  # máximo por confirmación; la API exporta cada traza en segundo plano tras responder
+INTERVALO_CONFIRMACION_S = 0.5
+FACTOR_RESERVA = 2  # reserva para la solicitud siguiente: 2 x el mayor coste individual confirmado
 
-@dataclass
-class CosteInformado:
-    """Coste informado de las trazas de una ejecución. `suma_usd` es None si ninguna lo informa (nunca 0)."""
 
-    suma_usd: float | None
-    con_coste: int
-    trazas: int
+def _numerico(valor: Any) -> bool:
+    return isinstance(valor, (int, float)) and not isinstance(valor, bool)
 
 
 @dataclass
 class Presupuesto:
-    """Control que el evaluador consulta antes de cada solicitud (`control(ejecucion_id)`)."""
+    """Control que el evaluador consulta antes de cada solicitud: `control(ejecucion_id, enviadas)`.
+
+    `enviadas` son las claves de las solicitudes ya enviadas en la ejecución actual. Antes de permitir
+    la siguiente, **cada** una debe tener su traza visible en MLflow con un coste numérico (confirmada);
+    se espera hasta `espera_s`. Si alguna traza no aparece, `TRAZA_NO_CONFIRMADA`; si aparece sin coste
+    numérico (el proveedor no lo informó), `COSTE_NO_DETERMINADO`: un coste ausente nunca cuenta como 0,
+    y sin un máximo garantizado por solicitud no hay forma de acotarlo, así que se detiene.
+    Al terminar cada ejecución, `cerrar` confirma también su última solicitud antes de la siguiente.
+
+    El acumulado reúne todas las ejecuciones de esta comparación (un `Presupuesto` por comparación).
+    Se detiene si `confirmado + reserva >= límite`, con `reserva = FACTOR_RESERVA x el mayor coste
+    individual confirmado`, para que la solicitud siguiente no supere el límite salvo que cueste más
+    del doble que cualquiera de las anteriores (no existe un máximo garantizado por solicitud).
+    """
 
     limite_usd: float
-    informado: Callable[[str], CosteInformado]  # coste informado hasta ahora de una ejecución
-    previas: dict[str, CosteInformado] = field(default_factory=dict)
-    ultimo: dict[str, Any] = field(default_factory=dict)
+    leer: Callable[[str], Mapping[Clave, Any]]  # ejecucion_id -> {clave: coste_usd o None} de las trazas visibles
+    espera_s: float = ESPERA_CONFIRMACION_S
+    intervalo_s: float = INTERVALO_CONFIRMACION_S
+    reloj: Callable[[], float] = time.monotonic
+    dormir: Callable[[float], None] = time.sleep
+    confirmadas: dict[str, dict[Clave, float]] = field(default_factory=dict)  # ejecucion_id -> clave -> coste confirmado
+    incidencia: dict[str, Any] = field(default_factory=dict)  # detalle de la última confirmación fallida
 
-    def estado(self, actual: str | None = None) -> dict[str, Any]:
-        partes = list(self.previas.values())
-        if actual is not None and actual not in self.previas:
-            partes.append(self.informado(actual))
-        numericas = [p.suma_usd for p in partes if p.suma_usd is not None]
-        self.ultimo = {"coste_informado_usd": round(sum(numericas), 8) if numericas else None,
-                       "trazas_con_coste": sum(p.con_coste for p in partes), "trazas": sum(p.trazas for p in partes)}
-        return self.ultimo
+    def confirmar(self, ejecucion_id: str, claves: Sequence[Clave] = (), minimo: int = 0) -> str | None:
+        """None si las trazas de `claves` (y al menos `minimo` trazas de la ejecución) llevan coste numérico."""
+        hechas = self.confirmadas.setdefault(ejecucion_id, {})
+        objetivo = set(claves)
+        limite = self.reloj() + self.espera_s
+        while True:
+            if objetivo <= set(hechas) and len(hechas) >= minimo:
+                return None
+            visibles = dict(self.leer(ejecucion_id))
+            for clave, coste in visibles.items():
+                if _numerico(coste):
+                    hechas[clave] = float(coste)
+            if objetivo <= set(hechas) and len(hechas) >= minimo:
+                return None
+            if self.reloj() >= limite:
+                sin_traza = len(objetivo - set(visibles)) + max(0, minimo - len(visibles))
+                sin_coste = sum(1 for c in visibles.values() if not _numerico(c))
+                self.incidencia = {"ejecucion_id": ejecucion_id, "sin_traza": sin_traza, "sin_coste": sin_coste,
+                                   "confirmadas": len(hechas), "esperadas": max(len(objetivo), minimo), "espera_s": self.espera_s}
+                return "TRAZA_NO_CONFIRMADA" if sin_traza else "COSTE_NO_DETERMINADO"
+            self.dormir(self.intervalo_s)
 
-    def __call__(self, ejecucion_id: str | None) -> str | None:
-        informado = self.estado(ejecucion_id)["coste_informado_usd"]  # None: ninguna traza informó coste hasta ahora
-        return "PRESUPUESTO_ALCANZADO" if informado is not None and informado >= self.limite_usd else None
+    def estado(self) -> dict[str, Any]:
+        costes = [c for por_caso in self.confirmadas.values() for c in por_caso.values()]
+        maximo = max(costes) if costes else None
+        return {"coste_confirmado_usd": round(sum(costes), 8) if costes else None, "trazas_confirmadas": len(costes),
+                "maximo_por_solicitud_usd": maximo, "reserva_usd": round(FACTOR_RESERVA * maximo, 8) if maximo is not None else 0.0,
+                "ejecuciones": len(self.confirmadas)}
 
-    def cerrar(self, ejecucion_id: str, coste: CosteInformado) -> None:
-        self.previas[ejecucion_id] = coste
+    def __call__(self, ejecucion_id: str | None, enviadas: Sequence[Clave] = ()) -> str | None:
+        if ejecucion_id is not None:
+            motivo = self.confirmar(ejecucion_id, enviadas)
+            if motivo:
+                return motivo
+        e = self.estado()
+        # Sin trazas confirmadas aún, no se ha enviado ninguna solicitud de esta comparación: nada gastado.
+        # Cualquier solicitud enviada está confirmada con coste numérico, o ya se habría detenido.
+        gastado = e["coste_confirmado_usd"] if e["coste_confirmado_usd"] is not None else 0.0
+        return "PRESUPUESTO_ALCANZADO" if gastado + e["reserva_usd"] >= self.limite_usd else None
+
+    def cerrar(self, ejecucion_id: str, enviadas: int) -> str | None:
+        """Confirma todas las solicitudes de una ejecución terminada (incluida la última) antes de la siguiente."""
+        return self.confirmar(ejecucion_id, minimo=enviadas)
+
+    def de_ejecucion(self, ejecucion_id: str) -> dict[str, Any]:
+        costes = list(self.confirmadas.get(ejecucion_id, {}).values())
+        return {"coste_confirmado_usd": round(sum(costes), 8) if costes else None, "trazas_confirmadas": len(costes)}
 
 
-def coste_informado_mlflow(experimento_trazas: str = "lab3-api") -> Callable[[str], CosteInformado]:
-    """Lectura inmediata (sin esperar) de las trazas de una ejecución por `evaluacion.ejecucion`."""
+def leer_costes_mlflow(experimento_trazas: str = "lab3-api") -> Callable[[str], dict[Clave, Any]]:
+    """Trazas visibles de una ejecución (por `evaluacion.ejecucion`): {clave: coste_usd o None}. Solo lee."""
     mlflow = _mlflow()
 
-    def informado(ejecucion_id: str) -> CosteInformado:
+    def leer(ejecucion_id: str) -> dict[Clave, Any]:
         experimento = mlflow.get_experiment_by_name(experimento_trazas)
         if experimento is None:
-            return CosteInformado(None, 0, 0)
+            return {}
         filtro = f"tags.`{ETIQUETA}.ejecucion` = '{ejecucion_id}'"
-        unicas = {}
+        visibles: dict[Clave, Any] = {}
         for t in mlflow.search_traces(locations=[experimento.experiment_id], filter_string=filtro, return_type="list", max_results=10_000):
             e = t.info.tags
             if e.get(f"{ETIQUETA}.ejecucion") == ejecucion_id:
-                unicas[(e.get(f"{ETIQUETA}.conjunto"), e.get(f"{ETIQUETA}.repeticion"), e.get(f"{ETIQUETA}.caso"))] = t
-        costes = [_atributo(t, "interprete", "coste_usd") for t in unicas.values()]
-        numericos = [c for c in costes if isinstance(c, (int, float)) and not isinstance(c, bool)]
-        return CosteInformado(round(sum(numericos), 8) if numericos else None, len(numericos), len(unicas))
+                visibles[(e.get(f"{ETIQUETA}.conjunto", ""), e.get(f"{ETIQUETA}.repeticion", ""), e.get(f"{ETIQUETA}.caso", ""))] = \
+                    _atributo(t, "interprete", "coste_usd")
+        return visibles
 
-    return informado
+    return leer
 
 
 # ====================================================================== infraestructura
@@ -232,7 +281,7 @@ def controlar(presupuesto: Presupuesto, ejecucion_id: str | None) -> None:
 
 
 def comparar_ab(infra: Any, evaluar: Callable[..., tuple[int, dict[str, Any] | None]], presupuesto: Presupuesto, salida: Path,
-                entornos: Mapping[str, Path], coste_final: Callable[[Mapping[str, Any]], CosteInformado],
+                entornos: Mapping[str, Path],
                 cabecera: Mapping[str, Any] | None = None, repeticiones: int = REPETICIONES,
                 dormir: Callable[[float], None] = time.sleep) -> int:
     """`evaluar(alternativa, repeticion, comparacion_id, control) -> (código, metadatos públicos o None)`."""
@@ -292,20 +341,26 @@ def comparar_ab(infra: Any, evaluar: Callable[..., tuple[int, dict[str, Any] | N
                 registro.update({"fin": ahora(), "codigo": resultado, "ejecucion_id": (meta or {}).get("ejecucion_id"),
                                  "completa": bool(meta and meta.get("completa") is True and resultado == 0),
                                  "solicitudes_enviadas": (meta or {}).get("solicitudes_enviadas"), "interrupcion": (meta or {}).get("interrupcion")})
-                if meta:
-                    try:
-                        coste = coste_final(meta)
+                cierre = None
+                if meta and registro["completa"]:
+                    try:  # la última solicitud también se confirma antes de iniciar la ejecución siguiente
+                        cierre = presupuesto.cerrar(meta["ejecucion_id"], int(meta["solicitudes_enviadas"]))
                     except Exception:
-                        raise Detencion("CONTROL_NO_VERIFICABLE") from None
-                    presupuesto.cerrar(meta["ejecucion_id"], coste)
-                    registro.update({"coste_informado_usd": coste.suma_usd, "trazas_con_coste": coste.con_coste, "trazas": coste.trazas})
+                        cierre = "CONTROL_NO_VERIFICABLE"
+                if meta:
+                    registro.update(presupuesto.de_ejecucion(meta["ejecucion_id"]))
+                if cierre:
+                    registro["confirmacion"] = {"motivo": cierre, **presupuesto.incidencia}
                 registro["acumulado"] = presupuesto.estado()
                 b.linea(f"ejecucion={nombre} fin={registro['fin']} codigo={resultado} completa={registro['completa']} "
                         f"solicitudes={registro['solicitudes_enviadas']} interrupcion={json.dumps(registro['interrupcion'], ensure_ascii=False)} "
-                        f"coste_informado_usd={registro.get('coste_informado_usd')} cobertura_coste={registro.get('trazas_con_coste')}/{registro.get('solicitudes_enviadas')}")
+                        f"coste_confirmado_usd={registro.get('coste_confirmado_usd')} "
+                        f"trazas_confirmadas={registro.get('trazas_confirmadas')}/{registro.get('solicitudes_enviadas')}")
                 b.linea(f"acumulado: {json.dumps(registro['acumulado'], ensure_ascii=False)}")
                 if not registro["completa"]:
                     raise Detencion(f"EJECUCION_INTERRUMPIDA:{nombre}:{((meta or {}).get('interrupcion') or {}).get('motivo') or f'CODIGO_{resultado}'}")
+                if cierre:
+                    raise Detencion(f"CIERRE_NO_CONFIRMADO:{nombre}:{cierre}")
                 controlar(presupuesto, None)
         salud("al terminar")
         b.estado["estado"] = "completa"
@@ -368,13 +423,8 @@ def main(argv: list[str] | None = None) -> int:
                 Path(os.environ["EVAL_DEV_ANOTACIONES_PATH"]), *sorted((RAIZ / "datos").glob("*.parquet"))]
     cabecera = {"git": _sha_git(RAIZ), "timeout": TIMEOUT_S, "orden": [f"{alt}{r}" for r in range(REPETICIONES) for alt in "AB"],
                 "umbral_invalidas_pct": 5, "hashes": {Path(k).name: v for k, v in _hashes(archivos).items()}}
-    presupuesto = Presupuesto(a.presupuesto_usd, coste_informado_mlflow())
-
-    def coste_final(meta: Mapping[str, Any]) -> CosteInformado:
-        c = costes_de_ejecucion(meta, "lab3-api", espera_s=30)  # espera a las trazas que aún se exportan
-        return CosteInformado(c.suma_informada_usd, c.con_coste, c.trazas_encontradas)
-
-    return comparar_ab(infra, evaluar, presupuesto, a.salida, {"A": a.env_a, "B": a.env_b}, coste_final, cabecera)
+    presupuesto = Presupuesto(a.presupuesto_usd, leer_costes_mlflow())
+    return comparar_ab(infra, evaluar, presupuesto, a.salida, {"A": a.env_a, "B": a.env_b}, cabecera)
 
 
 if __name__ == "__main__":

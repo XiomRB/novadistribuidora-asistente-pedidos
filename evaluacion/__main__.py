@@ -15,8 +15,9 @@ Controles del modo `comparacion` (corrección tras el intento fallido del hito 4
 - Inválida es toda solicitud que no termina en HTTP 200 con un JSON conforme al contrato (HTTP 503 y
   cualquier otro código, timeout, conexión, JSON inválido o fuera del contrato). Si las inválidas
   superan el 5 % de las solicitudes planificadas de la ejecución, se detiene en ese momento.
-- `control` (opcional, solo por código): se consulta **antes de cada solicitud**; si devuelve un motivo
-  (o falla), la ejecución se detiene sin enviarla. El orquestador lo usa para el presupuesto.
+- `control(ejecucion_id, enviadas)` (opcional, solo por código): se consulta **antes de cada solicitud**
+  con las claves (conjunto, repetición, caso) de las ya enviadas; si devuelve un motivo (o falla), la
+  ejecución se detiene sin enviarla. El orquestador lo usa para confirmar las trazas y el presupuesto.
 - Una ejecución detenida escribe sus reportes con `completa: false`, el motivo y los contadores
   parciales, sin `ponderado` y con `resumenes_parciales` / `casos_parciales` en lugar de `resumenes` /
   `casos`, y termina con el código 4. Nunca se reanuda: una nueva ejecución lleva otro `ejecucion_id`.
@@ -149,9 +150,10 @@ def _hashes_datos(directorio: Path) -> dict[str, str]:
 class Vigilancia:
     """Controles del modo comparacion: umbral de inválidas sobre las planificadas y `control` antes de cada solicitud."""
 
-    def __init__(self, planificadas: int, control: Callable[[str], str | None] | None, ejecucion_id: str):
+    def __init__(self, planificadas: int, control: Callable[[str, tuple], str | None] | None, ejecucion_id: str):
         self.planificadas, self.control, self.ejecucion_id = planificadas, control, ejecucion_id
         self.enviadas = 0
+        self.claves: list[tuple[str, str, str]] = []  # (conjunto, repetición, caso) de cada solicitud enviada
         self.invalidas: dict[str, int] = {}
         self.motivo: str | None = None
         self.detalle_control: str | None = None
@@ -160,7 +162,7 @@ class Vigilancia:
         """True si puede enviarse la siguiente solicitud."""
         if self.control is not None:
             try:
-                motivo = self.control(self.ejecucion_id)
+                motivo = self.control(self.ejecucion_id, tuple(self.claves))
             except Exception:
                 motivo = "CONTROL_NO_VERIFICABLE"  # sin poder comprobar el presupuesto no se sigue gastando
             if motivo:
@@ -168,9 +170,10 @@ class Vigilancia:
                 return False
         return True
 
-    def despues(self, resultado) -> bool:
+    def despues(self, resultado, clave: tuple[str, str, str]) -> bool:
         """Registra la solicitud; True si puede seguirse."""
         self.enviadas += 1
+        self.claves.append(clave)
         if not resultado.valido:  # HTTP distinto de 200, timeout, conexión, JSON inválido o fuera del contrato
             self.invalidas[resultado.codigo] = self.invalidas.get(resultado.codigo, 0) + 1
         if sum(self.invalidas.values()) * 100 > UMBRAL_INVALIDAS_PCT * self.planificadas:
@@ -200,7 +203,7 @@ def _evaluar(conjunto: Conjunto, cliente: ClienteEvaluacion, datos, ejecucion_id
         r = cliente.enviar(caso.entrada, correlacion if ejecucion_id else None)
         resultado = evaluar_caso(caso, conjunto.anotaciones.get(caso.id), r.codigo, r.cuerpo, r.cuerpo_decimal, datos)
         resultados.append(dataclasses.replace(resultado, latencia_ms=r.latencia_ms))
-        if vigilancia is not None and not vigilancia.despues(resultado):
+        if vigilancia is not None and not vigilancia.despues(resultado, (conjunto.descriptor.id, str(repeticion), caso.id)):
             raise _Interrumpida
     return resultados
 
@@ -210,7 +213,7 @@ def ejecutar(
     cliente: ClienteEvaluacion | None = None, raiz: Path = RAIZ, verificar_arbol: bool = True, salida_texto=None,
     *, _hashes_autorizados: Mapping[str, Mapping[str, str]] | None = None,  # solo pruebas; `main()` nunca lo pasa
     alternativa: str | None = None, repeticion: int | None = None, comparacion_id: str | None = None,
-    control: Callable[[str], str | None] | None = None,
+    control: Callable[[str, tuple], str | None] | None = None,
 ) -> int:
     entorno = os.environ if entorno is None else entorno
     imprimir = salida_texto or (lambda texto: print(texto))

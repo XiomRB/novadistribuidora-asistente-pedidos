@@ -7,7 +7,7 @@
 # Requiere: árbol de Git limpio, `datos/` con los cinco parquet, EVAL_DEV_PATH y EVAL_DEV_ANOTACIONES_PATH.
 #
 # La lógica y los controles (salud antes de cada ejecución, umbral del 5 % de inválidas con el 503 incluido,
-# presupuesto de USD 2 comprobado antes de cada solicitud) están en `evaluacion_mlflow/orquestador.py`.
+# presupuesto de USD 2 con cada traza confirmada antes de la siguiente solicitud) están en `evaluacion_mlflow/orquestador.py`.
 # Códigos: 0 completa, 2 argumentos o salida, 3 árbol no limpio, 4 detenida por un control.
 set -euo pipefail
 [ $# -eq 3 ] || { echo "uso: scripts/comparativa_ab.sh ENV_A ENV_B SALIDA"; exit 2; }
