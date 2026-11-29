@@ -161,6 +161,21 @@ DOCKER_PRUEBAS=1 .venv/bin/python -m pytest -q -m docker tests/docker
     `Interpretacion` por llamada a función. Su salida pasa **en todos los casos** por `validar_interpretacion`
     (D72): una salida inválida o con un índice de mensaje inexistente se rechaza completa (503, nunca
     500 ni procesamiento parcial). Los errores no conservan el mensaje del proveedor ni la clave.
+    Diagnóstico (hito 4): ante un fallo de invocación, `describir_error` conserva **solo** la lista blanca
+    `origen` (`aplicacion`, `openrouter`, `proveedor_final`, `conexion`), `tipo` (clase del error del cliente
+    de OpenAI más interno de la cadena de causas, aunque LangChain lo envuelva con una subclase o con una
+    excepción propia; de él salen también el estado, el cuerpo y las cabeceras; `otra` si es ajena),
+    `http_status`, `codigo_openrouter`,
+    `proveedor_final` (`error.metadata.provider_name`), `causa` y `causa_raiz` (httpx, httpcore, socket, ssl),
+    `reintentos` (`x-stainless-retry-count`), `retry_after`, `x_should_retry` y `error_en_cuerpo_200`, cada
+    uno validado por tipo y rango (lo que no cumple se omite). `codigo_openrouter` solo admite enteros o un
+    código de `CODIGOS_TEXTO`; `proveedor_final`, solo los de `PROVEEDORES_FINALES` (los publicados para el
+    modelo): nunca una cadena arbitraria del proveedor. Va a una línea WARNING
+    (`novadistribuidora.interprete`) y al tramo `interprete` de la traza (`error_*`). Nunca el mensaje del
+    proveedor, el cuerpo, `metadata.raw`, `flagged_input`, motivos de moderación, cabeceras de la solicitud,
+    la clave ni contenido del cliente. Aislado: si fallan la descripción, el log o la anotación de la traza,
+    se descarta y la respuesta sigue siendo la misma (503); los reintentos y los niveles de log de `httpx`,
+    `httpcore` y `openai` (WARNING) no cambian.
   - `instrucciones.py`: variantes `base` y `catalogo` (nombres y alias del catálogo, sin precios).
     Los mensajes van aparte, como datos delimitados (`<mensajes_cliente>`, con `<`/`>` escapados);
     nunca el `cliente_id` ni la fecha. Las órdenes del cliente sobre precios, descuentos, crédito,
@@ -180,7 +195,8 @@ DOCKER_PRUEBAS=1 .venv/bin/python -m pytest -q -m docker tests/docker
   (`OPENROUTER_API_KEY`, `LLM_MODELO`, `LLM_TIMEOUT_S`, `LLM_REINTENTOS`, `LLM_INSTRUCCIONES`); la
   clave nunca aparece en `repr`. El intérprete se construye en el arranque (`construir_interprete`).
 - Logs de la API: solo método, ruta, código, duración y estado del pedido (o el tipo de un error
-  interno). Nunca el cuerpo, los mensajes, el `cliente_id` ni el texto de los pendientes.
+  interno), y los campos de la lista blanca de un error de invocación del intérprete. Nunca el cuerpo,
+  los mensajes, el `cliente_id` ni el texto de los pendientes.
 - `app/observabilidad/` (hito 2): trazas en MLflow y su estado para `/health`.
   - `registro.py` (sin MLflow): un `Registro` por solicitud en una variable de contexto; el servicio y
     el intérprete anotan tiempos y atributos (`medir`, `anotar`). Correlación de evaluaciones por
@@ -190,7 +206,8 @@ DOCKER_PRUEBAS=1 .venv/bin/python -m pytest -q -m docker tests/docker
     `interprete` y `motor`. Modo `metadatos` (por defecto): recuentos, estados, códigos, latencias,
     tokens, coste efectivo de OpenRouter (`None` si no se informa; nunca estimado), modelo, variante
     y versión; nunca mensajes, `cliente_id`, instrucciones, texto de pendientes, SKU, cantidades,
-    importes, claves ni errores. Modo `completo` solo con almacén local, configuración explícita y un
+    importes, claves ni mensajes de error (de un error de invocación, solo los campos `error_*` de la
+    lista blanca del intérprete). Modo `completo` solo con almacén local, configuración explícita y un
     conjunto público declarado; `CONJUNTOS_SOLO_METADATOS` (D39) lo impide en todos los casos. La
     política (`contenido_permitido`, en `registro.py`) se aplica **al capturar**: sin autorización, el
     contenido nunca entra en el `Registro` ni en el búfer; al exportar se comprueba otra vez. El hilo de

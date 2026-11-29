@@ -8,6 +8,7 @@
 - MLflow caído no cambia la respuesta ni su tiempo de forma significativa, y `/health` lo refleja;
   la recuperación también se refleja. El cierre no se bloquea.
 - `evaluacion_mlflow` registra el run desde el resumen público; de D39 solo si se aprobó.
+- Hito 4: un error de invocación deja el mismo 503 y, en la traza, solo los campos `error_*` de la lista blanca.
 """
 
 import json
@@ -353,3 +354,34 @@ def test_presupuesto_confirma_cada_traza_con_su_coste_en_mlflow_real(datos, alma
     assert p("p1", (("PUB", "0", "C0"), ("PUB", "0", "C1"))) == "COSTE_NO_DETERMINADO"
     assert p.estado()["trazas_confirmadas"] == 1  # la ausente no se cuenta como 0
     assert Presupuesto(2.0, leer_costes_mlflow(), espera_s=1, intervalo_s=0.2)("p1", (("PUB", "0", "C9"),)) == "TRAZA_NO_CONFIRMADA"
+
+
+def test_error_de_invocacion_503_sin_cambios_y_traza_solo_con_la_lista_blanca(datos, almacen, caplog):
+    """Hito 4: un 402 de OpenRouter (transporte simulado) sigue siendo el mismo 503; la traza y el log solo
+    llevan los campos `error_*` de la lista blanca, nunca el mensaje del proveedor, la clave ni el cliente."""
+    import httpx
+
+    from app.api.errores import cuerpo_503
+    from app.config import Configuracion
+    from app.interprete.llm import crear_interprete_openrouter
+    from tests.fixtures.modelo_falso import SECRETO
+
+    texto = f"zqxmensajeproveedor {SECRETO} {MARCA}"
+    config = Configuracion.desde_entorno({"OPENROUTER_API_KEY": SECRETO, "LLM_MODELO": "zqx/modelo", "LLM_REINTENTOS": "1"})
+    transporte = httpx.MockTransport(lambda p: httpx.Response(402, json={"error": {"code": 402, "message": texto}}))
+    interprete = crear_interprete_openrouter(config, http_client=httpx.Client(transport=transporte))
+    with caplog.at_level(logging.WARNING, logger="novadistribuidora.interprete"), \
+            TestClient(crear_app(datos=datos, interprete=interprete, observabilidad=observabilidad(almacen))) as cliente:
+        r = pedir(cliente, ejecucion="err1", caso="A01", conjunto="PUB", repeticion="0", privado="0")
+        assert r.status_code == 503 and r.json() == cuerpo_503() and r.headers["retry-after"] == "10"
+    (t,) = trazas(filtro="tags.`evaluacion.ejecucion` = 'err1'")
+    interp = {s.name: s.attributes for s in t.data.spans}["interprete"]
+    errores = {k: v for k, v in interp.items() if k.startswith("error_")}
+    assert errores == {"error_origen": "openrouter", "error_tipo": "APIStatusError", "error_http_status": 402,
+                       "error_codigo_openrouter": 402, "error_reintentos": 0}
+    assert interp["resultado"] == "error_al_invocar_modelo"
+    lineas = [r.getMessage() for r in caplog.records if r.name == "novadistribuidora.interprete"]
+    assert lineas == ["interprete_error codigo_openrouter=402 http_status=402 origen=openrouter reintentos=0 tipo=APIStatusError"]
+    for prohibido in ("zqxmensajeproveedor", SECRETO, "Bearer"):
+        assert prohibido not in t.to_json() and prohibido not in caplog.text
+    assert _sin_contenido(t.to_json(), datos)
