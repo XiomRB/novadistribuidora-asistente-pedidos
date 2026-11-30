@@ -1,0 +1,118 @@
+{
+  "conjuntos": {
+    "DEV": {
+      "resumenes": [
+        {
+          "casos": 84,
+          "clasificacion_coincide": 80,
+          "correctos": 80,
+          "criticos_con_error": 1,
+          "exactitud": "95.24 %",
+          "invalidos": {},
+          "k_casos": {
+            "k1": 0,
+            "k2": 0,
+            "k3": 1,
+            "k4": 0,
+            "k5": 0
+          },
+          "k_unidades": {
+            "k1": 0,
+            "k2": 0,
+            "k3": 1,
+            "k4": 0,
+            "k5": 0
+          },
+          "latencia_media_ms": 1695,
+          "latencia_p50_ms": 1672,
+          "latencia_p95_ms": 2305,
+          "mixtos": 0,
+          "sobrantes": 0,
+          "texto_coincide": 80,
+          "texto_denominador": 84,
+          "texto_provisional_coincide": 0,
+          "texto_provisional_total": 0
+        }
+      ]
+    },
+    "PROPIOS": {
+      "resumenes": [
+        {
+          "casos": 15,
+          "clasificacion_coincide": 14,
+          "correctos": 14,
+          "criticos_con_error": 0,
+          "exactitud": "93.33 %",
+          "invalidos": {},
+          "k_casos": {
+            "k1": 0,
+            "k2": 0,
+            "k3": 0,
+            "k4": 0,
+            "k5": 0
+          },
+          "k_unidades": {
+            "k1": 0,
+            "k2": 0,
+            "k3": 0,
+            "k4": 0,
+            "k5": 0
+          },
+          "latencia_media_ms": 1526,
+          "latencia_p50_ms": 1555,
+          "latencia_p95_ms": 2065,
+          "mixtos": 0,
+          "sobrantes": 0,
+          "texto_coincide": 13,
+          "texto_denominador": 15,
+          "texto_provisional_coincide": 0,
+          "texto_provisional_total": 0
+        }
+      ]
+    }
+  },
+  "metadatos": {
+    "alternativa": "B",
+    "casos_por_conjunto": {
+      "DEV": 84,
+      "PROPIOS": 15
+    },
+    "comparacion_id": "0c06344a34af47fe964d2ac3f7eb17d9",
+    "completa": true,
+    "conjuntos": {
+      "DEV": {
+        "anotaciones": "31071080711373996af670b3f5559c789a626e073934b0ee39ac1562ad70d40c",
+        "casos": "0726c2d4a8391b436f3a3dd4993484548f7d764ec42cd23569090ead8920a45f"
+      },
+      "PROPIOS": {
+        "anotaciones": "29de529f135001256fcea133e3a464decdeb7df282df3cac3be6d673fbd33158",
+        "casos": "991c9e7f2bc52a68c54206ffc2c6dc12bacf24ab52e0451b46c6e89f37c69a0f"
+      }
+    },
+    "datos": {
+      "clientes.parquet": "0f7acb71d875fecca2b8fc7379ebffb85895d7ca0b9c5d4f3ffc2ce7e0c7c4d6",
+      "historial_pedidos.parquet": "d7a3db589e7ab6d0151df97ffef838779908f664c25db5acd18540fe6063b402",
+      "precios_escala.parquet": "8262682fb127434467c9c80daf34b7266dbfc1967b5a65a9043c0229f6227c10",
+      "productos.parquet": "08aa4d74b8528655e3fca2708b0cbdafaac2117669e2a6510743f7c5ead1f96e",
+      "sinonimos.parquet": "94dfc743d03f974d526deb78b7a60080685bc38ae09aab9591f39f3a6c1565a5"
+    },
+    "ejecucion_id": "cdc1edd3e70141efae084fd410daa032",
+    "fin": "2026-11-29T19:35:32-06:00",
+    "git": "cf521ed2da4015a751a5859b1a1887074bac14bf",
+    "indices_repeticion": [
+      1
+    ],
+    "inicio": "2026-11-29T19:30:22-06:00",
+    "modo": "comparacion",
+    "privados": [],
+    "repeticiones": 1,
+    "solicitudes_enviadas": 99,
+    "timeout": 75,
+    "version": "E2c-1"
+  },
+  "ponderado": {
+    "casos": 99,
+    "correctos": 94,
+    "exactitud": "94.95 %"
+  }
+}

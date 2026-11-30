@@ -8,6 +8,7 @@
 - MLflow caído no cambia la respuesta ni su tiempo de forma significativa, y `/health` lo refleja;
   la recuperación también se refleja. El cierre no se bloquea.
 - `evaluacion_mlflow` registra el run desde el resumen público; de D39 solo si se aprobó.
+- Hito 4: un error de invocación deja el mismo 503 y, en la traza, solo los campos `error_*` de la lista blanca.
 """
 
 import json
@@ -307,3 +308,80 @@ def test_traza_ausente_en_el_servidor_queda_no_confirmada(datos, almacen, monkey
     assert c["no_confirmadas"] == 1 and c["exportadas"] == 1 and c["incompletas"] == 0 and c["en_curso"] == 0
     assert len(iniciadas) == 2  # nunca se reexporta
     assert [t.info.tags["evaluacion.caso"] for t in trazas(filtro="tags.`evaluacion.ejecucion` = 'v3'")] == ["C1"]
+
+
+# --- Hito 4: comparación de alternativas ---------------------------------------------------------
+
+
+def test_comparativa_run_padre_con_hijos_y_sin_coste_ausente_como_cero(datos, almacen, tmp_path):
+    from evaluacion.comparativa import comparar
+    from evaluacion_mlflow.comparativa import costes, registrar_comparativa
+    from tests.unit.test_eval_comparativa import iguales, serie
+
+    with TestClient(crear_app(datos=datos, interprete=InterpreteLLM(Cadena(con_uso(0.001), con_uso(None)), "x"), observabilidad=observabilidad(almacen))) as cliente:
+        pedir(cliente, ejecucion="A0", caso="D000", conjunto="DEV", repeticion="0", privado="0")
+        pedir(cliente, ejecucion="B0", caso="D000", conjunto="DEV", repeticion="0", privado="0")  # sin coste informado
+    rutas = []
+    for alt in ("A", "B"):
+        resumen = {"metadatos": {"alternativa": alt, "indices_repeticion": [0], "ejecucion_id": f"{alt}0", "git": "zqxversion", "modo": "comparacion",
+                                 "casos_por_conjunto": {"DEV": 1}, "repeticiones": 1, "timeout": 75, "conjuntos": {"DEV": {"casos": "h"}}, "privados": []},
+                   "conjuntos": {}, "ponderado": {"exactitud": "100.00 %", "correctos": 1, "casos": 1}}
+        rutas.append(tmp_path / f"{alt}.json")
+        rutas[-1].write_text(json.dumps(resumen), encoding="utf-8")
+    agregados = costes(rutas, espera_s=5)
+    assert agregados["alternativas"]["A"]["coste_total_usd"] == 0.001 and agregados["alternativas"]["B"]["coste_total_usd"] is None
+    assert "VARIANTES_IGUALES" in agregados["incidencias"]  # el trazador de la prueba usa la misma variante
+    (tmp_path / "costes.json").write_text(json.dumps(agregados), encoding="utf-8")
+    _, publica = comparar(serie(iguales(n=1, casos=1), iguales(n=1, casos=1)), "A", agregados)
+    (tmp_path / "comparativa.json").write_text(json.dumps(publica), encoding="utf-8")
+    padre, hijos = registrar_comparativa(rutas, tmp_path / "comparativa.json", tmp_path / "costes.json", espera_s=5)
+    run = mlflow.get_run(padre)
+    assert run.data.metrics["A.coste_total_usd"] == 0.001 and "B.coste_total_usd" not in run.data.metrics
+    assert run.data.tags["comparable"] == "false" and run.data.params["repeticiones"] == "1"
+    assert [mlflow.get_run(h).data.tags.get("mlflow.parentRunId") for h in hijos] == [padre, padre]
+    assert [mlflow.get_run(h).data.tags["alternativa"] for h in hijos] == ["A", "B"]
+
+
+def test_presupuesto_confirma_cada_traza_con_su_coste_en_mlflow_real(datos, almacen):
+    """Corrección de los controles (hito 4): el control lee las trazas reales por (conjunto, repetición, caso)."""
+    from evaluacion_mlflow.orquestador import Presupuesto, leer_costes_mlflow
+
+    with TestClient(crear_app(datos=datos, interprete=InterpreteLLM(Cadena(con_uso(0.001), con_uso(None)), "x"), observabilidad=observabilidad(almacen))) as cliente:
+        pedir(cliente, ejecucion="p1", caso="C0", conjunto="PUB", repeticion="0", privado="0")
+        pedir(cliente, ejecucion="p1", caso="C1", conjunto="PUB", repeticion="0", privado="0")  # sin coste informado
+    p = Presupuesto(2.0, leer_costes_mlflow(), espera_s=5, intervalo_s=0.2)
+    assert p("p1", (("PUB", "0", "C0"),)) is None and p.estado()["coste_confirmado_usd"] == 0.001
+    assert p("p1", (("PUB", "0", "C0"), ("PUB", "0", "C1"))) == "COSTE_NO_DETERMINADO"
+    assert p.estado()["trazas_confirmadas"] == 1  # la ausente no se cuenta como 0
+    assert Presupuesto(2.0, leer_costes_mlflow(), espera_s=1, intervalo_s=0.2)("p1", (("PUB", "0", "C9"),)) == "TRAZA_NO_CONFIRMADA"
+
+
+def test_error_de_invocacion_503_sin_cambios_y_traza_solo_con_la_lista_blanca(datos, almacen, caplog):
+    """Hito 4: un 402 de OpenRouter (transporte simulado) sigue siendo el mismo 503; la traza y el log solo
+    llevan los campos `error_*` de la lista blanca, nunca el mensaje del proveedor, la clave ni el cliente."""
+    import httpx
+
+    from app.api.errores import cuerpo_503
+    from app.config import Configuracion
+    from app.interprete.llm import crear_interprete_openrouter
+    from tests.fixtures.modelo_falso import SECRETO
+
+    texto = f"zqxmensajeproveedor {SECRETO} {MARCA}"
+    config = Configuracion.desde_entorno({"OPENROUTER_API_KEY": SECRETO, "LLM_MODELO": "zqx/modelo", "LLM_REINTENTOS": "1"})
+    transporte = httpx.MockTransport(lambda p: httpx.Response(402, json={"error": {"code": 402, "message": texto}}))
+    interprete = crear_interprete_openrouter(config, http_client=httpx.Client(transport=transporte))
+    with caplog.at_level(logging.WARNING, logger="novadistribuidora.interprete"), \
+            TestClient(crear_app(datos=datos, interprete=interprete, observabilidad=observabilidad(almacen))) as cliente:
+        r = pedir(cliente, ejecucion="err1", caso="A01", conjunto="PUB", repeticion="0", privado="0")
+        assert r.status_code == 503 and r.json() == cuerpo_503() and r.headers["retry-after"] == "10"
+    (t,) = trazas(filtro="tags.`evaluacion.ejecucion` = 'err1'")
+    interp = {s.name: s.attributes for s in t.data.spans}["interprete"]
+    errores = {k: v for k, v in interp.items() if k.startswith("error_")}
+    assert errores == {"error_origen": "openrouter", "error_tipo": "APIStatusError", "error_http_status": 402,
+                       "error_codigo_openrouter": 402, "error_reintentos": 0}
+    assert interp["resultado"] == "error_al_invocar_modelo"
+    lineas = [r.getMessage() for r in caplog.records if r.name == "novadistribuidora.interprete"]
+    assert lineas == ["interprete_error codigo_openrouter=402 http_status=402 origen=openrouter reintentos=0 tipo=APIStatusError"]
+    for prohibido in ("zqxmensajeproveedor", SECRETO, "Bearer"):
+        assert prohibido not in t.to_json() and prohibido not in caplog.text
+    assert _sin_contenido(t.to_json(), datos)

@@ -63,6 +63,19 @@ docker compose up -d --build
 DOCKER_PRUEBAS=1 .venv/bin/python -m pytest -q -m docker tests/docker
 ```
 
+## Controles internos previos a la entrega
+
+- **Obligatorio antes de crear el tag de entrega:** ejecutar en local
+  `DATA_DIR=<carpeta con los parquet> EVAL_DEV_PATH=<casos de desarrollo> .venv/bin/python -m pytest -q -m referencia`
+  y comprobar que no falla nada (la prueba real con OpenRouter se omite salvo con `OPENROUTER_PRUEBA_REAL=1`).
+- Usa los datos y los casos de desarrollo locales: nunca se publican ni se incorporan al repositorio, y la
+  CI no dispone de ellos (las pruebas `referencia` se omiten allí con su motivo).
+- Incluye D43 (`tests/referencia/test_sin_material_publicado.py`): ningún archivo versionable contiene
+  mensajes ni respuestas esperadas de desarrollo, con las coincidencias estructurales admitidas descritas
+  en `DECISIONES.md`. Sus pruebas sintéticas (`tests/unit/test_no_publicacion_respuestas.py`) sí corren en la CI.
+- Es un control interno de privacidad y de regresión; no forma parte de los pasos que ejecuta el docente
+  (el README no lo pide).
+
 ## Estructura
 
 - `app/datos/`: modelos inmutables, normalización y carga validada de los parquet
@@ -161,6 +174,21 @@ DOCKER_PRUEBAS=1 .venv/bin/python -m pytest -q -m docker tests/docker
     `Interpretacion` por llamada a función. Su salida pasa **en todos los casos** por `validar_interpretacion`
     (D72): una salida inválida o con un índice de mensaje inexistente se rechaza completa (503, nunca
     500 ni procesamiento parcial). Los errores no conservan el mensaje del proveedor ni la clave.
+    Diagnóstico (hito 4): ante un fallo de invocación, `describir_error` conserva **solo** la lista blanca
+    `origen` (`aplicacion`, `openrouter`, `proveedor_final`, `conexion`), `tipo` (clase del error del cliente
+    de OpenAI más interno de la cadena de causas, aunque LangChain lo envuelva con una subclase o con una
+    excepción propia; de él salen también el estado, el cuerpo y las cabeceras; `otra` si es ajena),
+    `http_status`, `codigo_openrouter`,
+    `proveedor_final` (`error.metadata.provider_name`), `causa` y `causa_raiz` (httpx, httpcore, socket, ssl),
+    `reintentos` (`x-stainless-retry-count`), `retry_after`, `x_should_retry` y `error_en_cuerpo_200`, cada
+    uno validado por tipo y rango (lo que no cumple se omite). `codigo_openrouter` solo admite enteros o un
+    código de `CODIGOS_TEXTO`; `proveedor_final`, solo los de `PROVEEDORES_FINALES` (los publicados para el
+    modelo): nunca una cadena arbitraria del proveedor. Va a una línea WARNING
+    (`novadistribuidora.interprete`) y al tramo `interprete` de la traza (`error_*`). Nunca el mensaje del
+    proveedor, el cuerpo, `metadata.raw`, `flagged_input`, motivos de moderación, cabeceras de la solicitud,
+    la clave ni contenido del cliente. Aislado: si fallan la descripción, el log o la anotación de la traza,
+    se descarta y la respuesta sigue siendo la misma (503); los reintentos y los niveles de log de `httpx`,
+    `httpcore` y `openai` (WARNING) no cambian.
   - `instrucciones.py`: variantes `base` y `catalogo` (nombres y alias del catálogo, sin precios).
     Los mensajes van aparte, como datos delimitados (`<mensajes_cliente>`, con `<`/`>` escapados);
     nunca el `cliente_id` ni la fecha. Las órdenes del cliente sobre precios, descuentos, crédito,
@@ -180,7 +208,8 @@ DOCKER_PRUEBAS=1 .venv/bin/python -m pytest -q -m docker tests/docker
   (`OPENROUTER_API_KEY`, `LLM_MODELO`, `LLM_TIMEOUT_S`, `LLM_REINTENTOS`, `LLM_INSTRUCCIONES`); la
   clave nunca aparece en `repr`. El intérprete se construye en el arranque (`construir_interprete`).
 - Logs de la API: solo método, ruta, código, duración y estado del pedido (o el tipo de un error
-  interno). Nunca el cuerpo, los mensajes, el `cliente_id` ni el texto de los pendientes.
+  interno), y los campos de la lista blanca de un error de invocación del intérprete. Nunca el cuerpo,
+  los mensajes, el `cliente_id` ni el texto de los pendientes.
 - `app/observabilidad/` (hito 2): trazas en MLflow y su estado para `/health`.
   - `registro.py` (sin MLflow): un `Registro` por solicitud en una variable de contexto; el servicio y
     el intérprete anotan tiempos y atributos (`medir`, `anotar`). Correlación de evaluaciones por
@@ -190,7 +219,8 @@ DOCKER_PRUEBAS=1 .venv/bin/python -m pytest -q -m docker tests/docker
     `interprete` y `motor`. Modo `metadatos` (por defecto): recuentos, estados, códigos, latencias,
     tokens, coste efectivo de OpenRouter (`None` si no se informa; nunca estimado), modelo, variante
     y versión; nunca mensajes, `cliente_id`, instrucciones, texto de pendientes, SKU, cantidades,
-    importes, claves ni errores. Modo `completo` solo con almacén local, configuración explícita y un
+    importes, claves ni mensajes de error (de un error de invocación, solo los campos `error_*` de la
+    lista blanca del intérprete). Modo `completo` solo con almacén local, configuración explícita y un
     conjunto público declarado; `CONJUNTOS_SOLO_METADATOS` (D39) lo impide en todos los casos. La
     política (`contenido_permitido`, en `registro.py`) se aplica **al capturar**: sin autorización, el
     contenido nunca entra en el `Registro` ni en el búfer; al exportar se comprueba otra vez. El hilo de
@@ -239,10 +269,42 @@ DOCKER_PRUEBAS=1 .venv/bin/python -m pytest -q -m docker tests/docker
     con lista blanca (D61-a, contención en `texto`, límite combinado de 20) y reconstruye los
     textos desde `EVAL_DEV_PATH`. Nunca agregar campos de texto a este archivo.
 - `datos/`: archivos `.parquet` colocados localmente (ignorados por Git).
+- `evaluacion/casos/` (hito 4): casos propios públicos A01-A15 (`propios.jsonl`, formato de los casos de
+  desarrollo) y sus anotaciones (`propios_anotaciones.json`), aprobados y fijados por hash en
+  `tests/integracion/test_casos_propios.py`. No modificarlos sin una nueva revisión. En A09 el motor
+  escribe el nombre del catálogo en `agotado_sin_sustituto` y el esperado lleva el fragmento literal:
+  es una limitación de la métrica textual, no un error funcional ni crítico.
+- Comparación de alternativas (hito 4): A = `base`, B = `catalogo`, mismo modelo, 3 repeticiones
+  intercaladas (A0, B0, A1, B1, A2, B2) sobre DEV + PROPIOS (`evaluacion/registro_comparativa.json`, solo
+  hashes y ubicaciones; D39 queda fuera).
+  - `python -m evaluacion --modo comparacion --alternativa X --repeticion N`: una repetición sin veredicto,
+    con `inicio`, `fin`, `alternativa` e `indices_repeticion` en los metadatos.
+  - `evaluacion/comparativa.py` (sin MLflow ni float): exige las mismas condiciones y el orden
+    intercalado; calcula la mayoría por caso, la inestabilidad, McNemar exacto, el bootstrap emparejado
+    de latencias (semilla fija) y la regla fijada antes de ejecutar (seguridad, calidad, p95, coste y,
+    si nada decide, la referencia).
+  - `evaluacion_mlflow/comparativa.py`: costes y trazas por alternativa (un coste ausente nunca es 0 y
+    no hay total si falta alguno), comprobación de las etiquetas `modelo`, `variante` y `version`, y un
+    run padre con un run hijo por ejecución.
+  - `evaluacion_mlflow/orquestador.py` (lo invoca `scripts/comparativa_ab.sh`) orquesta las ejecuciones con
+    imagen única, un `comparacion_id` nuevo y una salida nueva (nunca reanuda). Controles: `/health` antes de
+    A0 y entre ejecuciones (`error_al_invocar_modelo` detiene); umbral del 5 % de inválidas por ejecución en
+    el evaluador (todo lo que no sea 200 con JSON del contrato, 503 incluido; corta en el acto); presupuesto
+    de USD 2 (`Presupuesto`, el `control(ejecucion_id, enviadas)` de `ejecutar`): antes de cada solicitud,
+    las anteriores deben tener su traza confirmada en MLflow con coste numérico (espera acotada; al cerrar
+    cada ejecución también la última). Sin traza o sin coste, se detiene (`TRAZA_NO_CONFIRMADA`,
+    `COSTE_NO_DETERMINADO`): un ausente nunca es 0 y no hay máximo garantizado por solicitud. Se detiene
+    si confirmado + 2 x el mayor coste individual llega al límite. Sus lecturas de MLflow usan un timeout
+    HTTP de 10 s; una lectura lenta o fallida se reintenta dentro del plazo de 30 s y nunca cuenta como
+    ausencia ni como 0; si MLflow sigue sin responder, `CONTROL_NO_VERIFICABLE`. Una ejecución cortada lleva `completa: false` y `comparativa.py` la rechaza. Es el
+    único módulo de `evaluacion_mlflow/` que usa el evaluador, y solo dentro de `main`.
 - `evaluacion/` (E2c-1): evaluador por HTTP (D33, D91). No es parte de la aplicación: `app/` nunca depende
-  de él y él tampoco depende de LLM ni de MLflow (`test_capas.py`). `python -m evaluacion --modo {e3,e6}
+  de él y él tampoco depende de LLM ni de MLflow (`test_capas.py`). `python -m evaluacion --modo {e3,e6,publica}
   --registro R --base-url U --timeout S --salida-privada D` (códigos: 0 aprobado, 1 no aprobado,
-  2 integridad/formato/registro/datos/salida, 3 árbol de Git no limpio). El registro real de
+  2 integridad/formato/registro/datos/salida, 3 árbol de Git no limpio). Modo `publica` (cierre del hito 4):
+  solo `validacion_publica` con `evaluacion/registro_publico.json` (los casos propios; cualquier otro rol en
+  el registro es `REGISTRO_INVALIDO`), 3 repeticiones y el veredicto por conjunto de E6; no es E6. Es la
+  evaluación que el README documenta para terceros (`tests/integracion/test_eval_publica.py`). El registro real de
   conjuntos autorizados llega en E2c-2.
   - Fase 1 (`conjuntos.py`): antes de cualquier petición verifica los SHA-256 de todos los archivos
     (casos, esperadas y anotaciones), el formato, los recuentos, la coherencia y las anotaciones;

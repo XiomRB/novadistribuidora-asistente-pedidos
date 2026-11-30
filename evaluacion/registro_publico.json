@@ -1,0 +1,20 @@
+[
+  {
+    "id": "PROPIOS",
+    "rol": "validacion_publica",
+    "n_casos": 15,
+    "n_mensajes": 17,
+    "privado": false,
+    "todos_criticos": true,
+    "archivos": {
+      "casos": {
+        "sha256": "991c9e7f2bc52a68c54206ffc2c6dc12bacf24ab52e0451b46c6e89f37c69a0f",
+        "ruta": "evaluacion/casos/propios.jsonl"
+      },
+      "anotaciones": {
+        "sha256": "29de529f135001256fcea133e3a464decdeb7df282df3cac3be6d673fbd33158",
+        "ruta": "evaluacion/casos/propios_anotaciones.json"
+      }
+    }
+  }
+]

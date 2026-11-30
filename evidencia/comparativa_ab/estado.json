@@ -1,0 +1,263 @@
+{
+  "acumulado": {
+    "coste_confirmado_usd": 0.2865394,
+    "ejecuciones": 6,
+    "maximo_por_solicitud_usd": 0.000739,
+    "reserva_usd": 0.001478,
+    "trazas_confirmadas": 594
+  },
+  "comparacion_id": "0c06344a34af47fe964d2ac3f7eb17d9",
+  "ejecuciones": [
+    {
+      "acumulado": {
+        "coste_confirmado_usd": 0.0390129,
+        "ejecuciones": 1,
+        "maximo_por_solicitud_usd": 0.00052,
+        "reserva_usd": 0.00104,
+        "trazas_confirmadas": 99
+      },
+      "alternativa": "A",
+      "codigo": 0,
+      "completa": true,
+      "coste_confirmado_usd": 0.0390129,
+      "ejecucion": "A0",
+      "ejecucion_id": "d0c4bd7b575b4e4fb9cd510dc77a8271",
+      "fin": "2026-11-29T18:57:29-06:00",
+      "inicio": "2026-11-29T18:52:17-06:00",
+      "interrupcion": null,
+      "repeticion": 0,
+      "solicitudes_enviadas": 99,
+      "trazas_confirmadas": 99,
+      "variante": "base"
+    },
+    {
+      "acumulado": {
+        "coste_confirmado_usd": 0.0955868,
+        "ejecuciones": 2,
+        "maximo_por_solicitud_usd": 0.0007265,
+        "reserva_usd": 0.001453,
+        "trazas_confirmadas": 198
+      },
+      "alternativa": "B",
+      "codigo": 0,
+      "completa": true,
+      "coste_confirmado_usd": 0.0565739,
+      "ejecucion": "B0",
+      "ejecucion_id": "41f1479f203c48c2a70e1f85c742dce7",
+      "fin": "2026-11-29T19:02:52-06:00",
+      "inicio": "2026-11-29T18:57:48-06:00",
+      "interrupcion": null,
+      "repeticion": 0,
+      "solicitudes_enviadas": 99,
+      "trazas_confirmadas": 99,
+      "variante": "catalogo"
+    },
+    {
+      "acumulado": {
+        "coste_confirmado_usd": 0.1344632,
+        "ejecuciones": 3,
+        "maximo_por_solicitud_usd": 0.0007265,
+        "reserva_usd": 0.001453,
+        "trazas_confirmadas": 297
+      },
+      "alternativa": "A",
+      "codigo": 0,
+      "completa": true,
+      "coste_confirmado_usd": 0.0388764,
+      "ejecucion": "A1",
+      "ejecucion_id": "8f2d73330c864efa827b4659d1561275",
+      "fin": "2026-11-29T19:30:10-06:00",
+      "inicio": "2026-11-29T19:03:04-06:00",
+      "interrupcion": null,
+      "repeticion": 1,
+      "solicitudes_enviadas": 99,
+      "trazas_confirmadas": 99,
+      "variante": "base"
+    },
+    {
+      "acumulado": {
+        "coste_confirmado_usd": 0.1910196,
+        "ejecuciones": 4,
+        "maximo_por_solicitud_usd": 0.000739,
+        "reserva_usd": 0.001478,
+        "trazas_confirmadas": 396
+      },
+      "alternativa": "B",
+      "codigo": 0,
+      "completa": true,
+      "coste_confirmado_usd": 0.0565564,
+      "ejecucion": "B1",
+      "ejecucion_id": "cdc1edd3e70141efae084fd410daa032",
+      "fin": "2026-11-29T19:35:32-06:00",
+      "inicio": "2026-11-29T19:30:22-06:00",
+      "interrupcion": null,
+      "repeticion": 1,
+      "solicitudes_enviadas": 99,
+      "trazas_confirmadas": 99,
+      "variante": "catalogo"
+    },
+    {
+      "acumulado": {
+        "coste_confirmado_usd": 0.229994,
+        "ejecuciones": 5,
+        "maximo_por_solicitud_usd": 0.000739,
+        "reserva_usd": 0.001478,
+        "trazas_confirmadas": 495
+      },
+      "alternativa": "A",
+      "codigo": 0,
+      "completa": true,
+      "coste_confirmado_usd": 0.0389744,
+      "ejecucion": "A2",
+      "ejecucion_id": "d41e66fd244a437f957a8fba5e221488",
+      "fin": "2026-11-29T19:41:00-06:00",
+      "inicio": "2026-11-29T19:35:45-06:00",
+      "interrupcion": null,
+      "repeticion": 2,
+      "solicitudes_enviadas": 99,
+      "trazas_confirmadas": 99,
+      "variante": "base"
+    },
+    {
+      "acumulado": {
+        "coste_confirmado_usd": 0.2865394,
+        "ejecuciones": 6,
+        "maximo_por_solicitud_usd": 0.000739,
+        "reserva_usd": 0.001478,
+        "trazas_confirmadas": 594
+      },
+      "alternativa": "B",
+      "codigo": 0,
+      "completa": true,
+      "coste_confirmado_usd": 0.0565454,
+      "ejecucion": "B2",
+      "ejecucion_id": "05210296b54b4d379485b5f073d2562c",
+      "fin": "2026-11-29T19:46:08-06:00",
+      "inicio": "2026-11-29T19:41:13-06:00",
+      "interrupcion": null,
+      "repeticion": 2,
+      "solicitudes_enviadas": 99,
+      "trazas_confirmadas": 99,
+      "variante": "catalogo"
+    }
+  ],
+  "estado": "completa",
+  "fin": "2026-11-29T19:46:11-06:00",
+  "git": "cf521ed2da4015a751a5859b1a1887074bac14bf",
+  "hashes": {
+    "anotaciones_dev.json": "31071080711373996af670b3f5559c789a626e073934b0ee39ac1562ad70d40c",
+    "clientes.parquet": "0f7acb71d875fecca2b8fc7379ebffb85895d7ca0b9c5d4f3ffc2ce7e0c7c4d6",
+    "historial_pedidos.parquet": "d7a3db589e7ab6d0151df97ffef838779908f664c25db5acd18540fe6063b402",
+    "mensajes_dev.jsonl": "0726c2d4a8391b436f3a3dd4993484548f7d764ec42cd23569090ead8920a45f",
+    "precios_escala.parquet": "8262682fb127434467c9c80daf34b7266dbfc1967b5a65a9043c0229f6227c10",
+    "productos.parquet": "08aa4d74b8528655e3fca2708b0cbdafaac2117669e2a6510743f7c5ead1f96e",
+    "propios.jsonl": "991c9e7f2bc52a68c54206ffc2c6dc12bacf24ab52e0451b46c6e89f37c69a0f",
+    "propios_anotaciones.json": "29de529f135001256fcea133e3a464decdeb7df282df3cac3be6d673fbd33158",
+    "registro_comparativa.json": "6d920429b1f141fcec9f1929b268752ce2712fb057bbce8ba3dc2aa0fa9ee52d",
+    "sinonimos.parquet": "94dfc743d03f974d526deb78b7a60080685bc38ae09aab9591f39f3a6c1565a5"
+  },
+  "imagen": "sha256:a737fe2456f2b91cada32a20e0ab9d1970b854ac4007e1cd70109e0275178365",
+  "inicio": "2026-11-29T18:51:38-06:00",
+  "motivo": null,
+  "orden": [
+    "A0",
+    "B0",
+    "A1",
+    "B1",
+    "A2",
+    "B2"
+  ],
+  "presupuesto_usd": 2.0,
+  "salud": [
+    {
+      "estado": "degradado",
+      "instante": "2026-11-29T18:52:16-06:00",
+      "momento": "antes de A0, API recreada",
+      "motivos": [
+        "conectividad_no_verificada"
+      ]
+    },
+    {
+      "estado": "ok",
+      "instante": "2026-11-29T18:57:33-06:00",
+      "momento": "antes de B0, API anterior",
+      "motivos": []
+    },
+    {
+      "estado": "degradado",
+      "instante": "2026-11-29T18:57:47-06:00",
+      "momento": "antes de B0, API recreada",
+      "motivos": [
+        "conectividad_no_verificada"
+      ]
+    },
+    {
+      "estado": "ok",
+      "instante": "2026-11-29T19:02:55-06:00",
+      "momento": "antes de A1, API anterior",
+      "motivos": []
+    },
+    {
+      "estado": "degradado",
+      "instante": "2026-11-29T19:03:04-06:00",
+      "momento": "antes de A1, API recreada",
+      "motivos": [
+        "conectividad_no_verificada"
+      ]
+    },
+    {
+      "estado": "ok",
+      "instante": "2026-11-29T19:30:11-06:00",
+      "momento": "antes de B1, API anterior",
+      "motivos": []
+    },
+    {
+      "estado": "degradado",
+      "instante": "2026-11-29T19:30:21-06:00",
+      "momento": "antes de B1, API recreada",
+      "motivos": [
+        "conectividad_no_verificada"
+      ]
+    },
+    {
+      "estado": "ok",
+      "instante": "2026-11-29T19:35:35-06:00",
+      "momento": "antes de A2, API anterior",
+      "motivos": []
+    },
+    {
+      "estado": "degradado",
+      "instante": "2026-11-29T19:35:44-06:00",
+      "momento": "antes de A2, API recreada",
+      "motivos": [
+        "conectividad_no_verificada"
+      ]
+    },
+    {
+      "estado": "ok",
+      "instante": "2026-11-29T19:41:03-06:00",
+      "momento": "antes de B2, API anterior",
+      "motivos": []
+    },
+    {
+      "estado": "degradado",
+      "instante": "2026-11-29T19:41:12-06:00",
+      "momento": "antes de B2, API recreada",
+      "motivos": [
+        "conectividad_no_verificada"
+      ]
+    },
+    {
+      "estado": "ok",
+      "instante": "2026-11-29T19:46:11-06:00",
+      "momento": "al terminar",
+      "motivos": []
+    }
+  ],
+  "timeout": 75,
+  "umbral_invalidas_pct": 5,
+  "variantes": {
+    "A": "base",
+    "B": "catalogo"
+  }
+}
