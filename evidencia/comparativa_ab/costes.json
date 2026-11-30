@@ -1,0 +1,224 @@
+{
+  "alternativas": {
+    "A": {
+      "cobertura_coste": "297/297",
+      "con_coste": 297,
+      "con_tokens": 297,
+      "coste_cero": 0,
+      "coste_informado_usd": 0.1168637,
+      "coste_medio_usd": 0.00039348,
+      "coste_parcial_usd": null,
+      "coste_total_usd": 0.1168637,
+      "costes_completos": true,
+      "latencia_servidor_p50_ms": 1530,
+      "latencia_servidor_p95_ms": 2131,
+      "latencias_servidor_n": 297,
+      "modelos": [
+        "anthropic/claude-haiku-5.5"
+      ],
+      "tokens_entrada": 760512,
+      "tokens_salida": 81625,
+      "trazas_encontradas": 297,
+      "trazas_esperadas": 297,
+      "variantes": [
+        "base"
+      ],
+      "versiones": [
+        "cf521ed2da4015a751a5859b1a1887074bac14bf"
+      ]
+    },
+    "B": {
+      "cobertura_coste": "297/297",
+      "con_coste": 297,
+      "con_tokens": 297,
+      "coste_cero": 0,
+      "coste_informado_usd": 0.1696757,
+      "coste_medio_usd": 0.0005713,
+      "coste_parcial_usd": null,
+      "coste_total_usd": 0.1696757,
+      "costes_completos": true,
+      "latencia_servidor_p50_ms": 1602,
+      "latencia_servidor_p95_ms": 2376,
+      "latencias_servidor_n": 297,
+      "modelos": [
+        "anthropic/claude-haiku-5.5"
+      ],
+      "tokens_entrada": 1274322,
+      "tokens_salida": 84487,
+      "trazas_encontradas": 297,
+      "trazas_esperadas": 297,
+      "variantes": [
+        "catalogo"
+      ],
+      "versiones": [
+        "cf521ed2da4015a751a5859b1a1887074bac14bf"
+      ]
+    }
+  },
+  "comparable": true,
+  "ejecuciones": [
+    {
+      "alternativa": "A",
+      "completa": true,
+      "con_coste": 99,
+      "con_tokens": 99,
+      "coste_cero": 0,
+      "coste_total_usd": 0.0390129,
+      "costes_completos": true,
+      "ejecucion": "d0c4bd7b575b4e4fb9cd510dc77a8271",
+      "latencia_servidor_p50_ms": 1540,
+      "latencia_servidor_p95_ms": 2128,
+      "modelos": [
+        "anthropic/claude-haiku-5.5"
+      ],
+      "repeticion": 0,
+      "suma_informada_usd": 0.0390129,
+      "tokens_entrada": 253504,
+      "tokens_salida": 27325,
+      "trazas_encontradas": 99,
+      "trazas_esperadas": 99,
+      "variantes": [
+        "base"
+      ],
+      "versiones": [
+        "cf521ed2da4015a751a5859b1a1887074bac14bf"
+      ]
+    },
+    {
+      "alternativa": "B",
+      "completa": true,
+      "con_coste": 99,
+      "con_tokens": 99,
+      "coste_cero": 0,
+      "coste_total_usd": 0.0565739,
+      "costes_completos": true,
+      "ejecucion": "41f1479f203c48c2a70e1f85c742dce7",
+      "latencia_servidor_p50_ms": 1598,
+      "latencia_servidor_p95_ms": 2410,
+      "modelos": [
+        "anthropic/claude-haiku-5.5"
+      ],
+      "repeticion": 0,
+      "suma_informada_usd": 0.0565739,
+      "tokens_entrada": 424774,
+      "tokens_salida": 28193,
+      "trazas_encontradas": 99,
+      "trazas_esperadas": 99,
+      "variantes": [
+        "catalogo"
+      ],
+      "versiones": [
+        "cf521ed2da4015a751a5859b1a1887074bac14bf"
+      ]
+    },
+    {
+      "alternativa": "A",
+      "completa": true,
+      "con_coste": 99,
+      "con_tokens": 99,
+      "coste_cero": 0,
+      "coste_total_usd": 0.0388764,
+      "costes_completos": true,
+      "ejecucion": "8f2d73330c864efa827b4659d1561275",
+      "latencia_servidor_p50_ms": 1487,
+      "latencia_servidor_p95_ms": 2146,
+      "modelos": [
+        "anthropic/claude-haiku-5.5"
+      ],
+      "repeticion": 1,
+      "suma_informada_usd": 0.0388764,
+      "tokens_entrada": 253504,
+      "tokens_salida": 27052,
+      "trazas_encontradas": 99,
+      "trazas_esperadas": 99,
+      "variantes": [
+        "base"
+      ],
+      "versiones": [
+        "cf521ed2da4015a751a5859b1a1887074bac14bf"
+      ]
+    },
+    {
+      "alternativa": "B",
+      "completa": true,
+      "con_coste": 99,
+      "con_tokens": 99,
+      "coste_cero": 0,
+      "coste_total_usd": 0.0565564,
+      "costes_completos": true,
+      "ejecucion": "cdc1edd3e70141efae084fd410daa032",
+      "latencia_servidor_p50_ms": 1633,
+      "latencia_servidor_p95_ms": 2300,
+      "modelos": [
+        "anthropic/claude-haiku-5.5"
+      ],
+      "repeticion": 1,
+      "suma_informada_usd": 0.0565564,
+      "tokens_entrada": 424774,
+      "tokens_salida": 28158,
+      "trazas_encontradas": 99,
+      "trazas_esperadas": 99,
+      "variantes": [
+        "catalogo"
+      ],
+      "versiones": [
+        "cf521ed2da4015a751a5859b1a1887074bac14bf"
+      ]
+    },
+    {
+      "alternativa": "A",
+      "completa": true,
+      "con_coste": 99,
+      "con_tokens": 99,
+      "coste_cero": 0,
+      "coste_total_usd": 0.0389744,
+      "costes_completos": true,
+      "ejecucion": "d41e66fd244a437f957a8fba5e221488",
+      "latencia_servidor_p50_ms": 1542,
+      "latencia_servidor_p95_ms": 2192,
+      "modelos": [
+        "anthropic/claude-haiku-5.5"
+      ],
+      "repeticion": 2,
+      "suma_informada_usd": 0.0389744,
+      "tokens_entrada": 253504,
+      "tokens_salida": 27248,
+      "trazas_encontradas": 99,
+      "trazas_esperadas": 99,
+      "variantes": [
+        "base"
+      ],
+      "versiones": [
+        "cf521ed2da4015a751a5859b1a1887074bac14bf"
+      ]
+    },
+    {
+      "alternativa": "B",
+      "completa": true,
+      "con_coste": 99,
+      "con_tokens": 99,
+      "coste_cero": 0,
+      "coste_total_usd": 0.0565454,
+      "costes_completos": true,
+      "ejecucion": "05210296b54b4d379485b5f073d2562c",
+      "latencia_servidor_p50_ms": 1572,
+      "latencia_servidor_p95_ms": 2306,
+      "modelos": [
+        "anthropic/claude-haiku-5.5"
+      ],
+      "repeticion": 2,
+      "suma_informada_usd": 0.0565454,
+      "tokens_entrada": 424774,
+      "tokens_salida": 28136,
+      "trazas_encontradas": 99,
+      "trazas_esperadas": 99,
+      "variantes": [
+        "catalogo"
+      ],
+      "versiones": [
+        "cf521ed2da4015a751a5859b1a1887074bac14bf"
+      ]
+    }
+  ],
+  "incidencias": []
+}

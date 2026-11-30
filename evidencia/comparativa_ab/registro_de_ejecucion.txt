@@ -1,0 +1,39 @@
+comparacion_id=0c06344a34af47fe964d2ac3f7eb17d9
+inicio=2026-11-29T18:51:38-06:00
+git="cf521ed2da4015a751a5859b1a1887074bac14bf"
+timeout=75
+orden=["A0", "B0", "A1", "B1", "A2", "B2"]
+umbral_invalidas_pct=5
+hashes={"anotaciones_dev.json": "31071080711373996af670b3f5559c789a626e073934b0ee39ac1562ad70d40c", "clientes.parquet": "0f7acb71d875fecca2b8fc7379ebffb85895d7ca0b9c5d4f3ffc2ce7e0c7c4d6", "historial_pedidos.parquet": "d7a3db589e7ab6d0151df97ffef838779908f664c25db5acd18540fe6063b402", "mensajes_dev.jsonl": "0726c2d4a8391b436f3a3dd4993484548f7d764ec42cd23569090ead8920a45f", "precios_escala.parquet": "8262682fb127434467c9c80daf34b7266dbfc1967b5a65a9043c0229f6227c10", "productos.parquet": "08aa4d74b8528655e3fca2708b0cbdafaac2117669e2a6510743f7c5ead1f96e", "propios.jsonl": "991c9e7f2bc52a68c54206ffc2c6dc12bacf24ab52e0451b46c6e89f37c69a0f", "propios_anotaciones.json": "29de529f135001256fcea133e3a464decdeb7df282df3cac3be6d673fbd33158", "registro_comparativa.json": "6d920429b1f141fcec9f1929b268752ce2712fb057bbce8ba3dc2aa0fa9ee52d", "sinonimos.parquet": "94dfc743d03f974d526deb78b7a60080685bc38ae09aab9591f39f3a6c1565a5"}
+imagen=sha256:a737fe2456f2b91cada32a20e0ab9d1970b854ac4007e1cd70109e0275178365
+salud antes de A0, API recreada: estado=degradado motivos=['conectividad_no_verificada']
+ejecucion=A0 variante=base inicio=2026-11-29T18:52:17-06:00
+ejecucion=A0 fin=2026-11-29T18:57:29-06:00 codigo=0 completa=True solicitudes=99 interrupcion=null coste_confirmado_usd=0.0390129 trazas_confirmadas=99/99
+acumulado: {"coste_confirmado_usd": 0.0390129, "trazas_confirmadas": 99, "maximo_por_solicitud_usd": 0.00052, "reserva_usd": 0.00104, "ejecuciones": 1}
+salud antes de B0, API anterior: estado=ok motivos=[]
+salud antes de B0, API recreada: estado=degradado motivos=['conectividad_no_verificada']
+ejecucion=B0 variante=catalogo inicio=2026-11-29T18:57:48-06:00
+ejecucion=B0 fin=2026-11-29T19:02:52-06:00 codigo=0 completa=True solicitudes=99 interrupcion=null coste_confirmado_usd=0.0565739 trazas_confirmadas=99/99
+acumulado: {"coste_confirmado_usd": 0.0955868, "trazas_confirmadas": 198, "maximo_por_solicitud_usd": 0.0007265, "reserva_usd": 0.001453, "ejecuciones": 2}
+salud antes de A1, API anterior: estado=ok motivos=[]
+salud antes de A1, API recreada: estado=degradado motivos=['conectividad_no_verificada']
+ejecucion=A1 variante=base inicio=2026-11-29T19:03:04-06:00
+ejecucion=A1 fin=2026-11-29T19:30:10-06:00 codigo=0 completa=True solicitudes=99 interrupcion=null coste_confirmado_usd=0.0388764 trazas_confirmadas=99/99
+acumulado: {"coste_confirmado_usd": 0.1344632, "trazas_confirmadas": 297, "maximo_por_solicitud_usd": 0.0007265, "reserva_usd": 0.001453, "ejecuciones": 3}
+salud antes de B1, API anterior: estado=ok motivos=[]
+salud antes de B1, API recreada: estado=degradado motivos=['conectividad_no_verificada']
+ejecucion=B1 variante=catalogo inicio=2026-11-29T19:30:22-06:00
+ejecucion=B1 fin=2026-11-29T19:35:32-06:00 codigo=0 completa=True solicitudes=99 interrupcion=null coste_confirmado_usd=0.0565564 trazas_confirmadas=99/99
+acumulado: {"coste_confirmado_usd": 0.1910196, "trazas_confirmadas": 396, "maximo_por_solicitud_usd": 0.000739, "reserva_usd": 0.001478, "ejecuciones": 4}
+salud antes de A2, API anterior: estado=ok motivos=[]
+salud antes de A2, API recreada: estado=degradado motivos=['conectividad_no_verificada']
+ejecucion=A2 variante=base inicio=2026-11-29T19:35:45-06:00
+ejecucion=A2 fin=2026-11-29T19:41:00-06:00 codigo=0 completa=True solicitudes=99 interrupcion=null coste_confirmado_usd=0.0389744 trazas_confirmadas=99/99
+acumulado: {"coste_confirmado_usd": 0.229994, "trazas_confirmadas": 495, "maximo_por_solicitud_usd": 0.000739, "reserva_usd": 0.001478, "ejecuciones": 5}
+salud antes de B2, API anterior: estado=ok motivos=[]
+salud antes de B2, API recreada: estado=degradado motivos=['conectividad_no_verificada']
+ejecucion=B2 variante=catalogo inicio=2026-11-29T19:41:13-06:00
+ejecucion=B2 fin=2026-11-29T19:46:08-06:00 codigo=0 completa=True solicitudes=99 interrupcion=null coste_confirmado_usd=0.0565454 trazas_confirmadas=99/99
+acumulado: {"coste_confirmado_usd": 0.2865394, "trazas_confirmadas": 594, "maximo_por_solicitud_usd": 0.000739, "reserva_usd": 0.001478, "ejecuciones": 6}
+salud al terminar: estado=ok motivos=[]
+fin=2026-11-29T19:46:11-06:00 estado=completa acumulado={"coste_confirmado_usd": 0.2865394, "trazas_confirmadas": 594, "maximo_por_solicitud_usd": 0.000739, "reserva_usd": 0.001478, "ejecuciones": 6}

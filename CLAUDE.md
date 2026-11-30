@@ -63,6 +63,19 @@ docker compose up -d --build
 DOCKER_PRUEBAS=1 .venv/bin/python -m pytest -q -m docker tests/docker
 ```
 
+## Controles internos previos a la entrega
+
+- **Obligatorio antes de crear el tag de entrega:** ejecutar en local
+  `DATA_DIR=<carpeta con los parquet> EVAL_DEV_PATH=<casos de desarrollo> .venv/bin/python -m pytest -q -m referencia`
+  y comprobar que no falla nada (la prueba real con OpenRouter se omite salvo con `OPENROUTER_PRUEBA_REAL=1`).
+- Usa los datos y los casos de desarrollo locales: nunca se publican ni se incorporan al repositorio, y la
+  CI no dispone de ellos (las pruebas `referencia` se omiten allí con su motivo).
+- Incluye D43 (`tests/referencia/test_sin_material_publicado.py`): ningún archivo versionable contiene
+  mensajes ni respuestas esperadas de desarrollo, con las coincidencias estructurales admitidas descritas
+  en `DECISIONES.md`. Sus pruebas sintéticas (`tests/unit/test_no_publicacion_respuestas.py`) sí corren en la CI.
+- Es un control interno de privacidad y de regresión; no forma parte de los pasos que ejecuta el docente
+  (el README no lo pide).
+
 ## Estructura
 
 - `app/datos/`: modelos inmutables, normalización y carga validada de los parquet
@@ -286,9 +299,12 @@ DOCKER_PRUEBAS=1 .venv/bin/python -m pytest -q -m docker tests/docker
     ausencia ni como 0; si MLflow sigue sin responder, `CONTROL_NO_VERIFICABLE`. Una ejecución cortada lleva `completa: false` y `comparativa.py` la rechaza. Es el
     único módulo de `evaluacion_mlflow/` que usa el evaluador, y solo dentro de `main`.
 - `evaluacion/` (E2c-1): evaluador por HTTP (D33, D91). No es parte de la aplicación: `app/` nunca depende
-  de él y él tampoco depende de LLM ni de MLflow (`test_capas.py`). `python -m evaluacion --modo {e3,e6}
+  de él y él tampoco depende de LLM ni de MLflow (`test_capas.py`). `python -m evaluacion --modo {e3,e6,publica}
   --registro R --base-url U --timeout S --salida-privada D` (códigos: 0 aprobado, 1 no aprobado,
-  2 integridad/formato/registro/datos/salida, 3 árbol de Git no limpio). El registro real de
+  2 integridad/formato/registro/datos/salida, 3 árbol de Git no limpio). Modo `publica` (cierre del hito 4):
+  solo `validacion_publica` con `evaluacion/registro_publico.json` (los casos propios; cualquier otro rol en
+  el registro es `REGISTRO_INVALIDO`), 3 repeticiones y el veredicto por conjunto de E6; no es E6. Es la
+  evaluación que el README documenta para terceros (`tests/integracion/test_eval_publica.py`). El registro real de
   conjuntos autorizados llega en E2c-2.
   - Fase 1 (`conjuntos.py`): antes de cualquier petición verifica los SHA-256 de todos los archivos
     (casos, esperadas y anotaciones), el formato, los recuentos, la coherencia y las anotaciones;

@@ -1,4 +1,4 @@
-"""Línea de comandos: `python -m evaluacion --modo {e3,e6,comparacion} --registro R --base-url U --timeout S --salida-privada D`.
+"""Línea de comandos: `python -m evaluacion --modo {e3,e6,comparacion,publica} --registro R --base-url U --timeout S --salida-privada D`.
 
 Códigos de salida: 0 aprobado (en `comparacion`: ejecución completa); 1 no aprobado; 2 integridad,
 formato, registro, datos, salida o argumentos inválidos (antes de cualquier petición); 3 árbol de Git
@@ -10,6 +10,12 @@ etiquetas `modelo` y `variante` de las trazas) y `--repeticion` (índice 0, 1, 2
 correlación). No emite veredicto: la comparación entre alternativas la hace `python -m evaluacion.comparativa`.
 `--comparacion-id` (32 hexadecimales) identifica la comparación a la que pertenece la ejecución; el
 análisis exige que todas las ejecuciones lo compartan, para no mezclar comparaciones distintas.
+
+Modo `publica` (cierre del hito 4): solo la Validación pública (los casos propios versionados,
+`evaluacion/registro_publico.json`), en 3 repeticiones, para que un tercero pueda reproducir una
+evaluación de calidad sin conjuntos privados. Aplica a ese conjunto el mismo veredicto por conjunto que
+E6 (`reporte.veredicto_e6`: 90 % en cada repetición, K5 = 0 y sin K1-K4 en casos críticos); no es E6,
+que exige además la Validación privada.
 
 Controles del modo `comparacion` (corrección tras el intento fallido del hito 4):
 - Inválida es toda solicitud que no termina en HTTP 200 con un JSON conforme al contrato (HTTP 503 y
@@ -57,7 +63,7 @@ from evaluacion.criticos import evaluar_caso
 
 RAIZ = Path(__file__).resolve().parents[1]
 ROLES_POR_MODO = {"e3": ("desarrollo", "ajuste"), "e6": ("validacion_publica", "validacion_privada"),
-                  "comparacion": ("desarrollo", "validacion_publica")}
+                  "comparacion": ("desarrollo", "validacion_publica"), "publica": ("validacion_publica",)}
 ALTERNATIVA_VALIDA = re.compile(r"^[A-Za-z0-9_-]{1,16}$")
 MAX_REPETICION = 99
 COMPARACION_ID_VALIDO = re.compile(r"^[0-9a-f]{32}$")
@@ -109,6 +115,8 @@ def leer_registro(ruta: Path, modo: str, entorno: Mapping[str, str], raiz: Path,
         raise ErrorIntegridad("REGISTRO_INVALIDO")
     if len(set(ids)) != len(ids):  # después: unicidad global, en todos los roles y modos
         raise ErrorIntegridad("REGISTRO_INVALIDO")
+    if modo == "publica" and any(e.get("rol") not in ROLES_POR_MODO["publica"] for e in entradas):
+        raise ErrorIntegridad("REGISTRO_INVALIDO")  # el registro público no admite otros roles (nunca DEV ni D39)
     pares = []
     for rol in ROLES_POR_MODO[modo]:
         del_rol = [e for e in entradas if e.get("rol") == rol]
@@ -290,7 +298,7 @@ def ejecutar(
         ponderado = reporte.veredicto_e3(por_conjunto[dev.descriptor.id][0], por_conjunto[pub.descriptor.id][0])
         privado["ponderado"] = publico["ponderado"] = {k: ponderado[k] for k in ("exactitud", "correctos", "casos")}
         aprobado = True  # sin veredicto: la ejecución terminó y se escribieron los reportes
-    else:
+    else:  # e6 y publica: el mismo veredicto por conjunto (publica solo incluye la Validación pública)
         aprobado = True
         for c in conjuntos:
             v = reporte.veredicto_e6(por_conjunto[c.descriptor.id])
